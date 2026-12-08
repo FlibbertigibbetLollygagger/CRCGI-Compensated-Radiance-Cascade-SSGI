@@ -158,7 +158,7 @@ uniform float SkyDepthThreshold <
     ui_type = "slider"; ui_min = 0.5; ui_max = 1.0; ui_step = 0.0001;
     ui_label = "Sky Rejection Depth";
     ui_tooltip = "Linear depth (0 = camera, 1 = far plane) where the sky starts. Pixels at or beyond it get no\nGI, give no bounce, and rays pass through them.\nCheck it in Debug View > Linear Depth: the sky must be clearly separate from the terrain.\nToo low: far terrain is treated as sky and gets no GI. Too high (or the game's depth never\nreaches 1): the sky edge gets lit.\nGames spread depth very differently. With a long draw distance (racing, flight) the horizon\ncan sit at 0.99 or more, so set this just above it (Ctrl+click the slider to type a value\nsuch as 0.9995).";
-> = 0.8;
+> = 1.0;
 
 // ============================================================================
 // SECTION: Brightness
@@ -287,7 +287,7 @@ uniform bool ConvertTonemapper <
     ui_category = "Tonemapper Conversion"; ui_category_closed = true;
     ui_label = "Convert Tonemapper";
     ui_tooltip = "Undoes the Input Tonemapper on the game's image, applies the Output Tonemapper instead, then\nadds the GI on top. SDR only (ignored in HDR). Off = the GI is added to the untouched image.\nTurn it on only if you want a different curve. If the picture changes while Output\nTonemapper equals Input Tonemapper, the input curve is wrong.\nWhile it is off, everything else in this section does nothing, except that the Input\nTonemapper still shapes HDR Light Pickup.";
-> = true;
+> = false;
 
 uniform int GameTonemap <
     ui_category = "Tonemapper Conversion"; ui_category_closed = true;

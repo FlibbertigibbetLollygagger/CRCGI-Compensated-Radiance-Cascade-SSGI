@@ -109,7 +109,7 @@ uniform float SkyDepthThreshold <
     ui_type = "slider"; ui_min = 0.5; ui_max = 1.0; ui_step = 0.0001;
     ui_label = "Sky Rejection Depth";
     ui_tooltip = "Linear depth (0 = camera, 1 = far plane) where the sky starts. Pixels at or beyond it get no\nshadow and never cast one.\nCheck it in Debug View > Depth: the sky must be clearly separate from the terrain. Too low:\nfar terrain is treated as sky and gets no shadow. Too high (or the game's depth never\nreaches 1): the edge of the sky gets darkened.\nGames spread depth very differently. With a long draw distance (racing, flight) the horizon\ncan sit at 0.99 or more, so set this just above it (Ctrl+click the slider to type a value\nsuch as 0.9995).";
-> = 0.8;
+> = 1.0;
 
 // ============================================================================
 // SECTION: HDR & Color Range

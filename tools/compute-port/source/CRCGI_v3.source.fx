@@ -338,7 +338,7 @@ uniform float SkyDepthThreshold <
                  "treated as sky and gets no GI. Too high (or the game's depth never reaches 1): the sky edge gets lit.\n"
                  "Games spread depth very differently. With a long draw distance (racing, flight) the horizon can sit at 0.99 or more, "
                  "so set this just above it (Ctrl+click the slider to type a value such as 0.9995).";
-> = 0.8;
+> = 1.0;
 
 // ============================================================================
 // SECTION: Brightness
@@ -475,7 +475,7 @@ uniform bool ConvertTonemapper <
                  "the input curve is wrong.\n"
                  "While it is off, everything else in this section does nothing, except that the Input Tonemapper still shapes HDR Light "
                  "Pickup.";
-> = true;
+> = false;
 
 uniform int GameTonemap <
     ui_category = "Tonemapper Conversion"; ui_category_closed = true;
