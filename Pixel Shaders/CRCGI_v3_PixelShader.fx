@@ -7659,6 +7659,30 @@ float4 PS_Composite(float4 pos : SV_Position, float2 uv : TexCoord) : SV_Target
     pass ProbeTable##L { VertexShader = PostProcessVS; PixelShader = PS_ProbeTable##L; RenderTarget0 = CRCGIV3_PT##L##G; RenderTarget1 = CRCGIV3_PT##L##W; \
                          RenderTarget2 = CRCGIV3_PT##L##H; RenderTarget3 = CRCGIV3_PT##L##R; }
 
+// ---- History persistence (pixel build) ----
+// The compute build swaps these texture pairs each frame; with no add-on, a pass at the end of the frame copies this frame's texture
+// into the one the next frame reads as its history (last frame's GI, moments, age, geometry, luma, camera state, cascades, shadow).
+float4 PS_KeepGeo (float4 pos : SV_Position, float2 uv : TexCoord) : SV_Target { return tex2Dfetch(sGeoN,     int2(pos.xy)); }
+float4 PS_KeepLuma(float4 pos : SV_Position, float2 uv : TexCoord) : SV_Target { return tex2Dfetch(sLuma,     int2(pos.xy)); }
+float4 PS_KeepCam (float4 pos : SV_Position, float2 uv : TexCoord) : SV_Target { return tex2Dfetch(sCamState, int2(pos.xy)); }
+float4 PS_KeepTA  (float4 pos : SV_Position, float2 uv : TexCoord) : SV_Target { return tex2Dfetch(sTA,       int2(pos.xy)); }
+float4 PS_KeepMom (float4 pos : SV_Position, float2 uv : TexCoord) : SV_Target { return tex2Dfetch(sMom,      int2(pos.xy)); }
+float4 PS_KeepAge (float4 pos : SV_Position, float2 uv : TexCoord) : SV_Target { return tex2Dfetch(sAge,      int2(pos.xy)); }
+float4 PS_KeepHC1(float4 pos : SV_Position, float2 uv : TexCoord) : SV_Target { return tex2Dfetch(sC1, int2(pos.xy)); }
+float4 PS_KeepHC2(float4 pos : SV_Position, float2 uv : TexCoord) : SV_Target { return tex2Dfetch(sC2, int2(pos.xy)); }
+float4 PS_KeepHC3(float4 pos : SV_Position, float2 uv : TexCoord) : SV_Target { return tex2Dfetch(sC3, int2(pos.xy)); }
+#if CRCGI_CASCADES >= 5
+float4 PS_KeepHC4(float4 pos : SV_Position, float2 uv : TexCoord) : SV_Target { return tex2Dfetch(sC4, int2(pos.xy)); }
+#endif
+#if CRCGI_CASCADES >= 6
+float4 PS_KeepHC5(float4 pos : SV_Position, float2 uv : TexCoord) : SV_Target { return tex2Dfetch(sC5, int2(pos.xy)); }
+#endif
+#if CRCGI_SHADOW_DENOISER == 1
+float4 PS_KeepShadow(float4 pos : SV_Position, float2 uv : TexCoord) : SV_Target { return tex2Dfetch(sContactFilt,     int2(pos.xy)); }
+#else
+float4 PS_KeepShadow(float4 pos : SV_Position, float2 uv : TexCoord) : SV_Target { return tex2Dfetch(sContactTemporal, int2(pos.xy)); }
+#endif
+
 technique CRCGI_v3 <
     ui_label = "CRCGI v3";
     ui_tooltip = "Compensated Radiance Cascade Global Illumination: screen-space GI, multibounce and contact / overhang\n"
@@ -7737,5 +7761,27 @@ technique CRCGI_v3 <
     pass Composite    { VertexShader = PostProcessVS; PixelShader = PS_Composite; }
 #if CRCGI_EDGE_AA
     pass EdgeAABlend  { VertexShader = PostProcessVS; PixelShader = PS_EdgeAABlend; }   // last: after everything is composited
+#endif
+
+    // ---- History persistence (end of frame) ----
+    pass KeepGeo      { VertexShader = PostProcessVS; PixelShader = PS_KeepGeo;  RenderTarget = CRCGIV3_GeoPrev; }
+    pass KeepLuma     { VertexShader = PostProcessVS; PixelShader = PS_KeepLuma; RenderTarget = CRCGIV3_LumaPrev; }
+    pass KeepCam      { VertexShader = PostProcessVS; PixelShader = PS_KeepCam;  RenderTarget = CRCGIV3_CamStatePrev; }
+    pass KeepTA       { VertexShader = PostProcessVS; PixelShader = PS_KeepTA;   RenderTarget = CRCGIV3_Hist; }
+    pass KeepMom      { VertexShader = PostProcessVS; PixelShader = PS_KeepMom;  RenderTarget = CRCGIV3_MomPrev; }
+    pass KeepAge      { VertexShader = PostProcessVS; PixelShader = PS_KeepAge;  RenderTarget = CRCGIV3_AgePrev; }
+    pass KeepHC1      { VertexShader = PostProcessVS; PixelShader = PS_KeepHC1;  RenderTarget = CRCGIV3_HC1; }
+    pass KeepHC2      { VertexShader = PostProcessVS; PixelShader = PS_KeepHC2;  RenderTarget = CRCGIV3_HC2; }
+    pass KeepHC3      { VertexShader = PostProcessVS; PixelShader = PS_KeepHC3;  RenderTarget = CRCGIV3_HC3; }
+    #if CRCGI_CASCADES >= 5
+    pass KeepHC4      { VertexShader = PostProcessVS; PixelShader = PS_KeepHC4;  RenderTarget = CRCGIV3_HC4; }
+    #endif
+    #if CRCGI_CASCADES >= 6
+    pass KeepHC5      { VertexShader = PostProcessVS; PixelShader = PS_KeepHC5;  RenderTarget = CRCGIV3_HC5; }
+    #endif
+#if CRCGI_SHADOW_DENOISER == 1
+    pass KeepShadow   { VertexShader = PostProcessVS; PixelShader = PS_KeepShadow; RenderTarget = CRCGIV3_ContactFiltPrev; }
+#else
+    pass KeepShadow   { VertexShader = PostProcessVS; PixelShader = PS_KeepShadow; RenderTarget = CRCGIV3_ContactHist; }
 #endif
 }
