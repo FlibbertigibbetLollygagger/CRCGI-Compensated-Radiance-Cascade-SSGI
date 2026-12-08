@@ -1,0 +1,2 @@
+41d67057545376f7dd5839651bb6fc4b69987dde10d5bb89c6859347e132ae66  crcgi_injector.addon64
+fbc61cedc2bcde4d3b23222da808ed3a191c0d5b070f6a0df774d6b1ad0a67ff  crcgi_injector.addon32
