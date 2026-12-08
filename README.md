@@ -177,3 +177,15 @@ VRAM usage and CPU overhead are basically irrelevant for this specific implement
 ## Informal Note
 
 This is intended as an efficient way of using Radiance Cascade to trace rays, and was built out of passion and a need for such techniques to exist. I didn't know HLSL, but I could design a theoretical pipeline so Claude was used as a replacement. Reshade is s great platform to build these shaders on and being able to iterate, use trial and error to find out problems, and many other time effective ways of engineering. I liked modding games, and this specific project was intended, from the start, as a replacement for The Witcher 3 Remastered's lackluster overall GI system which can only be improved via Ray Tracing, which for a lot of us specifically in that game, leads to aggressive use of upscaling techniques which can diminish overall image quality. I would not use this shader in games such as Red Dead Redemption 2, Assassin's Creed Unity, or many other games with impressive baked or dynamic lighting systems because it is not needed in those games to make them look and perform really good on today's systems. V-Ram in this technique is basically irrelevant and default rendering resolution doesn't need to be much high because diffuse GI is very soft and subtle anyways, and Radiance Cascades are "noiseless" by design (they still can inhibit noise, but not the usual "grain" associated with noise). It is also more friendly to a screen space implementation compared to randomly traced rays, and many compensation techniques are used to make it actually usable and playable. This is not a screenshot tool. It has many options to be customized, and every parameter can be customized. Presets for this shader must be made to look playable, pleasant and overall, improve the atmosphere and augment the art style, not alter it. The main test bed of this project was The Witcher 3 Remastered, to improve lighting and mood without using Ray Tracing. My personal preset file is included for each release, and it is using mods (Promotional Atmosphere Lighting Mod specifically, alongside some other small stuff) as a base. That mod already improves the borked lighting in some areas of the game, and alters how the game looks to be more similar to the coveted pre release material. I think it's an immaculate mod, and it deserves a shout-out. I sincerely hope you enjoy using it as an augmentation to face-lift some of your favorite games. This project is born out of the love of the game (literally), the modding scene, and is inspired by all the greatly advanced effects that other, legendary developers have made, with their bare hands, wits and skill.
+
+
+## Donation adresses
+
+Solana (SOL):
+GfStghsqwFTefnMgWH53rRb6hneG3v9hYkfQPJ2gNQco
+
+Litecoin (LTC):
+ltc1q87knxalld349jjpt0m5t0u6lrsfce6l3w7lufc
+
+GRAM (TON):
+UQDS1FTgar_vHWFTZtfPnO9UJIfSIWgxtckGxbWDcmzJrCFX
