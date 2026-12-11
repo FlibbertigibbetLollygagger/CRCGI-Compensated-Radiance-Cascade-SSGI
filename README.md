@@ -7,6 +7,8 @@ Its main goal is a high visual return for a small, steady cost. On the test mach
 
 ## Project Demonstration, video description will give you more context
 
+Click on the thumbnail, it won't bite.
+
 [![Watch the video](https://img.youtube.com/vi/9aUPHR-iDok/maxresdefault.jpg)](https://youtu.be/9aUPHR-iDok)
 
 
