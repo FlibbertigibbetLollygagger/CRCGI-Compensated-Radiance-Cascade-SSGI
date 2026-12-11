@@ -4,6 +4,12 @@ CRCGI (Compensated Radiance Cascade Global Illumination) is a ReShade effect tha
 
 Its main goal is a high visual return for a small, steady cost. On the test machine below, the full effect runs at about **5 ms per frame** on average (between 4.3 and 5.7 ms), uses **less than 150 MB of video memory**, and adds **less than 0.2 ms of CPU time**. A clean, settled image needs about **16 frames** of history with clamping. These are for default settings only, on compute version. Old games with pixel shaders will have too much headroom to worry about performance on the same tier of hardware so I did not measure it.
 
+
+## Project Demonstration, video description will give you more context
+
+[![Watch the video](https://img.youtube.com/vi/9aUPHR-iDok/maxresdefault.jpg)](https://youtu.be/9aUPHR-iDok)
+
+
 Implementation and showcase in The Witcher 3 Remastered: 
 https://www.nexusmods.com/witcher3/mods/15843
 
