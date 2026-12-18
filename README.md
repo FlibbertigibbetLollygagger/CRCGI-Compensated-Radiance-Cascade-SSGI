@@ -4,14 +4,6 @@ CRCGI (Compensated Radiance Cascade Global Illumination) is a ReShade effect tha
 
 Its main goal is a high visual return for a small, steady cost. On the test machine below, the full effect runs at about **5 ms per frame** on average (between 4.3 and 5.7 ms), uses **less than 150 MB of video memory**, and adds **less than 0.2 ms of CPU time**. A clean, settled image needs about **16 frames** of history with clamping. These are for default settings only, on compute version. Old games with pixel shaders will have too much headroom to worry about performance on the same tier of hardware so I did not measure it.
 
-
-## Project Demonstration, video description will give you more context
-
-Click on the thumbnail, it won't bite.
-
-[![Watch the video](https://img.youtube.com/vi/9aUPHR-iDok/maxresdefault.jpg)](https://youtu.be/9aUPHR-iDok)
-
-
 Implementation and showcase in The Witcher 3 Remastered: 
 https://www.nexusmods.com/witcher3/mods/15843
 
@@ -20,7 +12,7 @@ https://www.nexusmods.com/witcher3/mods/15843
 - **Bounced light.** Light from lit surfaces reaches nearby surfaces, and coloured surfaces tint their surroundings. A sunlit floor lights the ceiling above it; a red carpet warms the wall next to it.
 - **Multibounce.** Light keeps bouncing over several frames, so rooms fill with light the way real rooms do, without colour running away in single-coloured spaces.
 - **Sky light.** Open areas get a soft tint from the sky's actual colour, and enclosed areas stay dark.
-- **CTAO shadowing.** Contact shadows, crevices and the darkening under ledges and overhangs, with no dark halos around thin objects (see below).
+- **CTAO.** Contact shadows, crevices and the darkening under ledges and overhangs, with no dark halos around thin objects (see below).
 - **Off-screen memory.** What you just turned away from can still light what you're looking at, for a while.
 - **Tonemapper conversion.** Optionally, the game's own tonemapper can be undone and replaced with another one.
 
@@ -38,15 +30,13 @@ CRCGI comes in two builds. The **pixel shader** build is one normal ReShade effe
 
 The add-on also lets you exclude the game's UI from the effect but it is sometimes broken as I am not as familiar with this kind of thing as I am familiar with mathematics, and also shows a timing breakdown, and has a **For Nerds** tab that lists every pass in order, like a GPU profiler, with its cost, what it computes, and a live view of what it produced.
 
-## CTAO: the shadowing
+## CTAO: the occlusion
 
-CTAO (Chord-Thickness Ambient Occlusion) is the shadowing system built into CRCGI. It is also included on its own, as `CTAO.fx`.
+CTAO (Chord-Thickness Ambient Occlusion) is the occlusion system built into CRCGI. It is also included on its own, as `CTAO.fx`.
 
 Ordinary screen-space ambient occlusion has to guess how thick every object is, because the depth buffer only shows the front of things. If it guesses too thin, walls stop casting shadows; if it guesses too thick, a lamp post casts a shadow as wide as a house onto the wall behind it, and you get dark halos. Most effects settle on one compromise for everything.
 
 CTAO measures the thickness instead. For every surface it finds the object's edges on screen and works out how deep the object probably is from how wide it is. A thin pole blocks light only as deep as a pole, and a wall blocks everything behind it. That measured thickness is what lets CTAO use a wide search radius without halos.
-
-It looks for shadow in two parts. Close to each point, a visibility mask records which directions are blocked, accounting for each object's front and back. Beyond that, a longer search looks for ledges, roofs and overhangs, but only in the directions the close search found open, so corners don't get darkened twice. Shadows from far-off occluders spread out and soften, while the dark line where two objects touch stays sharp. When calibrated for a game, the result gets to roughly 90 % of a ground-truth reference.
 
 ## How it compares to the real thing
 
@@ -64,24 +54,24 @@ CRCGI only knows what is on screen, so it can't be perfect.
 
 ## Installing
 
-Pick one build. Both use the technique name `CRCGI_v3` and the file name `CRCGI_v3.fx`, and they can't be installed at the same time.
+Pick one build. They can't be installed at the same time.
 
-**Pixel shader build (works everywhere):** copy `Pixel Shaders/CRCGI_v3.fx` into `reshade-shaders/Shaders`.
+**Pixel shader build (works everywhere):** copy Pixel Shaders contents into `reshade-shaders/Shaders`.
 
 **Compute build (faster):**
 
 1. Install ReShade with full add-on support.
-2. Copy `Compute Shader/CRCGI_v3_Compute.addon64` next to the game's executable.
-3. Copy `CRCGI_v3.fx`, `CRCGI_v3.hlsl` and `CRCGI_v3.compute.ini` from `Compute Shader/` into `reshade-shaders/Shaders`.
+2. Copy Compute Add-on file next to the game's executable.
+3. Copy .fx and ComputeOffload in relevant folders, like how the release .zip is structured
 4. For DirectX 8, 9 and 10 games, put DXVK next to the game and install ReShade for Vulkan. If it's unstable, use pixel shader version.
 
-Also in `Pixel Shaders/`: `CTAO.fx` (the shadowing alone) and `CRCGI_Tonemapper.fx` (the tonemapper conversion alone). Don't use them together with CRCGI, which already contains both.
+Tonemapper conversion and AO are provided as standalone effects. Don't use them together with CRCGI, it already contains both.
 
 ### Settings
 
-The menu shows the basic settings. Setting `CRCGI_ADVANCED_SETTINGS=1` in ReShade's preprocessor definitions shows the settings tagged (ADV), and `CRCGI_EXPERT_MODE=1` shows everything, including the (EXPERT) calibration of the pipeline itself. Hidden settings keep their values.
+The menu shows the basic settings. Navigate to the Add-on's For Nerds tab to enable advanced and expert controls. For Pixel Shader version, use preprocessor definitions.
 
-A master slider at 0 turns its part off completely. **GI Intensity** at 0 skips all the lighting work, and **Shadow Amount** at 0 skips all the shadowing. With both at 0, CRCGI does nothing but the tonemapper conversion and costs almost nothing.
+A master slider at 0 turns its part off completely. **GI Intensity** at 0 skips all the lighting work, and **Shadow Amount** at 0 skips all the shadowing. With both at 0, CRCGI does nothing but the tonemapper conversion and costs almost nothing. 
 
 The full technical description of the pipeline, every setting and every optimization is in [Docs/documentation.md](Docs/documentation.md). Integrating the add-on, or porting your own effect to it, is covered in [Docs/integration.md](Docs/integration.md).
 
@@ -98,10 +88,10 @@ VRAM usage and CPU overhead are basically irrelevant for this specific implement
 
 ## Informal Note
 
-This is intended as an efficient way of using Radiance Cascade to trace rays, and was built out of passion and a need for such techniques to exist. I didn't know HLSL, but I could design a theoretical pipeline so Claude was used as a replacement. Reshade is s great platform to build these shaders on and being able to iterate, use trial and error to find out problems, and many other time effective ways of engineering. I liked modding games, and this specific project was intended, from the start, as a replacement for The Witcher 3 Remastered's lackluster overall GI system which can only be improved via Ray Tracing, which for a lot of us specifically in that game, leads to aggressive use of upscaling techniques which can diminish overall image quality. I would not use this shader in games such as Red Dead Redemption 2, Assassin's Creed Unity, or many other games with impressive baked or dynamic lighting systems because it is not needed in those games to make them look and perform really good on today's systems. V-Ram in this technique is basically irrelevant and default rendering resolution doesn't need to be much high because diffuse GI is very soft and subtle anyways, and Radiance Cascades are "noiseless" by design (they still can inhibit noise, but not the usual "grain" associated with noise). It is also more friendly to a screen space implementation compared to randomly traced rays, and many compensation techniques are used to make it actually usable and playable. This is not a screenshot tool. It has many options to be customized, and every parameter can be customized. Presets for this shader must be made to look playable, pleasant and overall, improve the atmosphere and augment the art style, not alter it. The main test bed of this project was The Witcher 3 Remastered, to improve lighting and mood without using Ray Tracing. My personal preset file is included for each release, and it is using mods (Promotional Atmosphere Lighting Mod specifically, alongside some other small stuff) as a base. That mod already improves the borked lighting in some areas of the game, and alters how the game looks to be more similar to the coveted pre release material. I think it's an immaculate mod, and it deserves a shout-out. I sincerely hope you enjoy using it as an augmentation to face-lift some of your favorite games. This project is born out of the love of the game (literally), the modding scene, and is inspired by all the greatly advanced effects that other, legendary developers have made, with their bare hands, wits and skill.
+This is intended as an efficient way of using Radiance Cascade to trace rays, and was built out of passion and a need for such techniques to exist. I didn't know HLSL, but I could design a pipeline so Claude was used as a replacement. ReShade is s great platform to build these shaders on and being able to iterate, use trial and error to find out problems, and many other time effective ways of engineering. I liked modding games, and this specific project was intended, from the start, as a replacement for The Witcher 3 Remastered's lackluster overall GI system which can only be improved via Ray Tracing, which for a lot of us specifically in that game, leads to aggressive use of upscaling techniques which can diminish overall image quality. I would not use this shader in games such as Red Dead Redemption 2, Assassin's Creed Unity, Batman Arkham Knight, Battlefield 1 or many other games with impressive baked or dynamic lighting systems because it is not needed in those games to make them look and perform really good on today's systems. If you still want to use it in those games, I'd recommend approaching it as a complementary dynamic GI system to aid what the game lacks by itself. V-RAM in this technique is basically irrelevant and default rendering resolution doesn't need to be too high because diffuse GI is very soft and subtle anyways. The whole thing is also much more friendly to a screen space implementation compared to randomly traced rays, and many compensation techniques are used to make it actually usable and playable. This is not a screenshot tool. It has many options to be customized, and every parameter can be customized. Presets for this shader must be made to look playable, pleasant and overall, improve the atmosphere and augment the art style, not alter it. The main test bed of this project was The Witcher 3 Remastered, to improve lighting and mood without using Ray Tracing. I sincerely hope you enjoy using it as an augmentation to face-lift some of your favorite games. This project is born out of the love of the game (literally), the modding scene, and is inspired by all the greatly advanced effects that other, legendary developers have made, with their bare hands, wits and skill.
 
 
-## Donation adresses
+## Donation addresses
 
 Solana (SOL):
 GfStghsqwFTefnMgWH53rRb6hneG3v9hYkfQPJ2gNQco
