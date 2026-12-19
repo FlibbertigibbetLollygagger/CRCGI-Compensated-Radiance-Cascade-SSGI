@@ -3,10 +3,7 @@
 // Basic helpers
 // ----------------------------------------------------------------------------
 
-float GetLinearDepth(float2 uv)
-{
-    return ReShade::GetLinearizedDepth(uv);
-}
+// GetLinearDepth is defined in 15_resources.fxh (next to GetStabilizedLinearDepth).
 
 // NaN / Inf guard, checked on the bits so no compiler can fold it away.
 bool IsBad(float3 v) { return any((asuint(v) & 0x7F800000u) == 0x7F800000u); }

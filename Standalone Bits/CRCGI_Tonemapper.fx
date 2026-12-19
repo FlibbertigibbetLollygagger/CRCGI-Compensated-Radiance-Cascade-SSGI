@@ -15,7 +15,7 @@ uniform int GameTonemap <
     ui_items = "Reinhard\0ACES filmic (modern games)\0None (plain SDR)\0ACES 2.0 (modern games)\0AgX\0Gran Turismo 7\0Uncharted 2 / Hable filmic\0ACES (Hill fit, many games)\0Uchimura (Gran Turismo Sport)\0";
     ui_label = "Input Tonemapper (the game's)";
     ui_tooltip = "The curve the game used to turn its light into the image, undone first. Nothing is detected,\npick the one that matches the game: ACES filmic or ACES 2.0 for most modern games, AgX for\ngames using that transform, Uncharted 2 / Hable for many last-generation games, ACES (Hill\nfit) for engines that use that fit, Uchimura for Gran Turismo Sport.\nUsed by Convert Tonemapper and by HDR Light Pickup. This curve always uses its published\nsettings, only the Output Tonemapper has tunables. ACES 2.0 uses simplified colour handling\nand the Gran Turismo 7 inverse is approximate for saturated colours.";
-> = 4;
+> = 2;
 
 uniform int OutputTonemap <
     ui_category = "Tonemapper Conversion"; ui_category_closed = false;
@@ -23,7 +23,7 @@ uniform int OutputTonemap <
     ui_items = "Reinhard\0ACES filmic (modern games)\0None (plain SDR)\0ACES 2.0 (modern games)\0AgX\0Gran Turismo 7\0Uncharted 2 / Hable filmic\0ACES (Hill fit, many games)\0Uchimura (Gran Turismo Sport)\0";
     ui_label = "Output Tonemapper";
     ui_tooltip = "The curve applied once the Input Tonemapper is undone. To compare matching curves,\nneutralize exposure, contrast, saturation and dither first. Clipping and approximate\ninverses can still alter colors. Only used.\nThe tunables below this one only act on the curve picked here.";
-> = 4;
+> = 2;
 
 uniform bool MatchMidGrey <
     ui_category = "Tonemapper Conversion"; ui_category_closed = false;

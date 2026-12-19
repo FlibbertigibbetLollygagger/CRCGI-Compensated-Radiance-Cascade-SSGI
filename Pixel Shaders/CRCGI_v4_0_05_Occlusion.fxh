@@ -178,7 +178,7 @@ float ContactBitmask(float2 uv, float z, float3 n, float2 pix, out float blocker
                 if (any(uvS < 0.0) || any(uvS >= 1.0))
                     break;
                 uvS = (floor(uvS / ReShade::PixelSize) + 0.5) * ReShade::PixelSize;
-                float zS = GetLinearDepth(uvS);
+                float zS = GetStabilizedLinearDepth(uvS);
                 if (zS <= 0.0 || zS >= SkyDepthThreshold)
                     continue;
                 float thick = BlockerThickness(tex2Dlod(sGeoN, float4(uvS, 0, 0)).zw, zS);
@@ -257,7 +257,7 @@ float ContactBitmask(float2 uv, float z, float3 n, float2 pix, out float blocker
 float4 ContactCore(float2 uv, float2 pix)
 {
     uv = ContactAnchor(uv);
-    float z = GetLinearDepth(uv);
+    float z = GetStabilizedLinearDepth(uv);
     if (BitmaskThickness <= 0.0 || z >= SkyDepthThreshold || GetOcclusionDistanceFade(z) <= 0.001)
         return float4(1, z, 0, 0);                     // sky, or beyond Max Occlusion Distance: open
     z = max(z, 1e-4);

@@ -248,18 +248,38 @@ texture2D CRCGIV40_CamState     { Width = 6; Height = 1; Format = RGBA32F; };
 texture2D CRCGIV40_CamStatePrev { Width = 6; Height = 1; Format = RGBA32F; };
 sampler2D sCamState     { Texture = CRCGIV40_CamState;     MinFilter = POINT; MagFilter = POINT; MipFilter = POINT; };
 sampler2D sCamStatePrev { Texture = CRCGIV40_CamStatePrev; MinFilter = POINT; MagFilter = POINT; MipFilter = POINT; };
+float GetLinearDepth(float2 uv)
+{
+    return ReShade::GetLinearizedDepth(uv);
+}
 float4 CamStateAt(int i) { return tex2Dlod(sCamState, float4((float(i) + 0.5) / 6.0, 0.5, 0, 0)); }
 // The motion search (Flow0) moves in whole steps of 2 pixels, so a sub-pixel shift of the whole picture (the jitter of TAA, DLSS or
 // FSR when it reaches ReShade unresolved, or what is left of a slow pan) never reaches it. Every history lookup adds the measured
 // shift (CamMotion, texel 5): where this pixel was last frame = uv - (motion + shift) * pixel size.
 float2 JitterDelta() { return CamStateAt(5).xy; }
+// The depth buffer's own sub-pixel shift (CamMotion, texel 5, zw), in full-resolution pixels. A TAA / DLSS / FSR upscaler jitters the
+// depth it hands to ReShade as well, so the depth-driven geometry (normals, thickness, contact occlusion, ray hits) shimmers by a
+// pixel with it. The shift is signed to be subtracted: GetStabilizedLinearDepth reads the current depth where last frame's samples
+// saw the same surface. Only the GI geometry uses it; the composite and the silhouette AA keep the raw depth that matches the
+// current BackBuffer.
+float2 DepthJitterDelta() { return CamStateAt(5).zw; }
+float GetStabilizedLinearDepth(float2 uv)
+{
+    return GetLinearDepth(clamp(uv - DepthJitterDelta() * ReShade::PixelSize, 0.5 * ReShade::PixelSize, 1.0 - 0.5 * ReShade::PixelSize));
+}
 float2 HistoryUV(float2 uv, float2 flow) { return uv - (flow + JitterDelta()) * ReShade::PixelSize; }
 // What reads the camera motion: the automatic field of view (and its debug view) and the world-space canvas.
 bool CamNeeded() { return AutoFOV != 0 || DebugView == 12 || OffscreenCanvas == 3; }
 // How still the camera is (0 = moving, 1 = still), from its speed this frame (CamState texel 4, percent of the screen height per
 // frame). With a still camera the per-frame jitter of settled cascade probes fades, so a converged picture
 // keeps one pattern: no shimmer, and the same work every frame.
-float StillCameraFactor() { return TemporalOn ? 1.0 - smoothstep(0.02, 0.15, CamStateAt(4).y) : 0.0; }
+// While the colour or the depth jitters (an upscaler is on) the damping fades too, so the R2 ray jitter stays active and averages the
+// upscaler's oscillation out.
+float StillCameraFactor()
+{
+    return TemporalOn ? (1.0 - smoothstep(0.02, 0.15, CamStateAt(4).y))
+                        * (1.0 - smoothstep(0.04, 0.20, max(length(JitterDelta()), length(DepthJitterDelta())))) : 0.0;
+}
 
 // Sky map and its previous frame.
 texture2D CRCGIV40_SkyMap     { Width = SKYMAP_W; Height = SKYMAP_H; Format = RGBA16F; MipLevels = 7; };

@@ -13,7 +13,7 @@ uniform float DepthSeparationLimit <
                  "effectively off.\n"
                  "Long draw distances (a road running to the horizon) need a high value. See also Far Cascade Separation Relax and "
                  "Foreground-to-Background Block.";
-> = 0.83;
+> = 1.0;
 
 uniform float DepthSeparationSoftness <
     ui_category = "Depth Separation"; ui_category_closed = true;
@@ -153,7 +153,7 @@ uniform float FacingCheckBias <
     ui_label = "Facing Check Bias";
     ui_tooltip = "How much light a surface seen exactly edge-on still gives (the added term of the facing weight, see Facing Check "
                  "Steepness). Raise it so grazing hits still bounce, lower it to cut them.";
-> = 0.6;
+> = 0.5;
 
 uniform int RayDepthModel <
     ui_category = "Hit Detection"; ui_category_closed = true;

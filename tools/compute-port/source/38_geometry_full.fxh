@@ -30,7 +30,7 @@ float4 PS_GeoFull(float4 pos : SV_Position, float2 uv : TexCoord) : SV_Target
     if (!GeometryOn())
         discard;                                   // read by the GI and the Occlusion only
     uv = (float2(GeoSource(int2(floor(pos.xy)))) + 0.5) / float2(BUFFER_WIDTH, BUFFER_HEIGHT);   // the screen pixel of this texel
-    float z = GetLinearDepth(uv);
+    float z = GetStabilizedLinearDepth(uv);
     if (z >= SkyDepthThreshold)
         return float4(0.0, 0.0, 0.0, z);
     z = max(z, 1e-4);
@@ -52,8 +52,8 @@ float4 PS_GeoFull(float4 pos : SV_Position, float2 uv : TexCoord) : SV_Target
         if (q < 2)
         {
             float2 o = ((q == 0) ? float2(2, 0) : float2(0, 2)) * ReShade::PixelSize;
-            float da = GetLinearDepth(uv + o) - z;
-            float db = GetLinearDepth(uv - o) - z;
+            float da = GetStabilizedLinearDepth(uv + o) - z;
+            float db = GetStabilizedLinearDepth(uv - o) - z;
             if (da > 0.0 && db > 0.0)
                 ext = max(ext, min(da, db));
         }

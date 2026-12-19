@@ -11,7 +11,7 @@ uniform float EmitterThreshold <
     ui_tooltip = "Brightness above which a surface counts as a light source (an emitter) and gets Emitter Boost. Look at Debug View > "
                  "Emitters: orange pixels are what the shader treats as emitters. Raise the threshold until only real lamps, fire and "
                  "sunlit spots are orange, lower it if lamps are not.";
-> = 0.48;
+> = 0.4;
 
 uniform float SurfaceBounceThreshold <
     ui_category = "Light Pickup"; ui_category_closed = true;
@@ -20,7 +20,7 @@ uniform float SurfaceBounceThreshold <
     ui_tooltip = "The surface brightness at which a surface counts for half as a source of bounce light. Dimmer surfaces count less and "
                  "brighter ones more, smoothly, with no cutoff. Raise it to keep shadowed and dark surfaces from lighting their "
                  "surroundings. Debug View > Emitters shows what is sampled (grey = ordinary surfaces, black = nothing sampled).";
-> = 0.145;
+> = 0.1;
 
 uniform float PreFilterGamma <
     ui_category = "Light Pickup"; ui_category_closed = true;
@@ -28,7 +28,7 @@ uniform float PreFilterGamma <
     ui_label = "Pre-Filter Gamma";
     ui_tooltip = "Gamma on the picked-up light. Above 1 favours the brighter parts of the image, below 1 evens lit and dim surfaces out. "
                  "It also changes which surfaces reach the Emitter Threshold.";
-> = 1.165;
+> = 1.0;
 
 uniform float PickupBlurTexels <
     ui_category = "Light Pickup"; ui_category_closed = true;
@@ -36,7 +36,7 @@ uniform float PickupBlurTexels <
     ui_label = "Pickup Blur (texels)";
     ui_tooltip = "The image rays pick light from is softened once per frame over this radius, in effect texels. Larger = steadier bounce "
                  "and less sparkle from small bright details. Smaller = sharper but noisier. 0 = off.";
-> = 0.65;
+> = 0.8;
 
 uniform float EmitterSensitivity <
     ui_category = "Light Pickup"; ui_category_closed = true;
@@ -55,7 +55,7 @@ uniform float EmitterBoost <
     ui_tooltip = "Multiplier on the light of emitters. 1 = lamps bounce like any lit wall. Higher = lamps and bright spots throw more "
                  "light (and fireflies if too high). It multiplies on top of Pickup Brightness Cap, so a low cap does not limit it. See "
                  "also HDR Light Pickup.";
-> = 1.35;
+> = 1.45;
 
 uniform float MaxSampleLuminance <
     ui_category = "Light Pickup"; ui_category_closed = true;
@@ -65,7 +65,7 @@ uniform float MaxSampleLuminance <
                  "lit walls bounce about equally and there are no fireflies. Higher = brighter surfaces throw proportionally more light, "
                  "and small bright lights give fireflies. In Debug View > Hit Radiance Buffer every surface that reaches this cap looks "
                  "equally bright.";
-> = 0.1;
+> = 0.11;
 
 uniform float RelitBias <
     ui_category = "Light Pickup"; ui_category_closed = true;

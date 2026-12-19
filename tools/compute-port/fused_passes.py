@@ -25,7 +25,7 @@ GEO_LOAD = """#if CRCGI_TILE_GEOFULL
     for (uint i = gi; i < GEO_TILE * GEO_TILE; i += 64)
     {
         int2 pixel = geoOrigin + int2(i % GEO_TILE, i / GEO_TILE);
-        GeoTile[i] = GetLinearDepth((float2(pixel) + 0.5) * CRCGI_PIXEL_SIZE);
+        GeoTile[i] = GetStabilizedLinearDepth((float2(pixel) + 0.5) * CRCGI_PIXEL_SIZE);
     }
     {
         int2 geoAt = GeoSource(int2(id.xy)) - geoOrigin;
@@ -112,10 +112,10 @@ void CS_Cascade0(uint3 id : SV_DispatchThreadID, uint3 gtid : SV_GroupThreadID, 
 
 def tile_geometry(text):
     def change(body):
-        body = replace_once(body, '    float z = GetLinearDepth(uv);', '''#if CRCGI_TILE_GEOFULL
+        body = replace_once(body, '    float z = GetStabilizedLinearDepth(uv);', '''#if CRCGI_TILE_GEOFULL
     float z = GeoTileDepth(int2(0, 0));
 #else
-    float z = GetLinearDepth(uv);
+    float z = GetStabilizedLinearDepth(uv);
 #endif''')
         body = replace_once(body, '    ReconNormalTaps(uv, z, 1, 1.0, dz);', '''#if CRCGI_TILE_GEOFULL
     [unroll]
@@ -130,13 +130,13 @@ def tile_geometry(text):
     ReconNormalTaps(uv, z, 1, 1.0, dz);
 #endif
     // Reuse depth taps for the one-pixel thin test.''')
-        body = replace_once(body, '            float da = GetLinearDepth(uv + o) - z;\n            float db = GetLinearDepth(uv - o) - z;', '''#if CRCGI_TILE_GEOFULL
+        body = replace_once(body, '            float da = GetStabilizedLinearDepth(uv + o) - z;\n            float db = GetStabilizedLinearDepth(uv - o) - z;', '''#if CRCGI_TILE_GEOFULL
             int2 offset = q == 0 ? int2(2, 0) : int2(0, 2);
             float da = GeoTileDepth(offset) - z;
             float db = GeoTileDepth(-offset) - z;
 #else
-            float da = GetLinearDepth(uv + o) - z;
-            float db = GetLinearDepth(uv - o) - z;
+            float da = GetStabilizedLinearDepth(uv + o) - z;
+            float db = GetStabilizedLinearDepth(uv - o) - z;
 #endif''')
         body = replace_once(body, '        n = ReconNormalFromTaps(uv, z, tan(SilhouetteAngle * (RC_PI / 180.0)), 1, 1.0, dz, edge);', '''#if CRCGI_TILE_GEOFULL
         float center = rcp(z);

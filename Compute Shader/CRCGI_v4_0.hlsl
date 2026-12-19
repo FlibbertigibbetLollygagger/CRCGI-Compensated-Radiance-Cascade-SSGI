@@ -1068,18 +1068,38 @@ Texture2D<float4> CRCGIV40_CamStatePrev : register(TREG_CRCGIV40_CamStatePrev);
 #define sCamState_S CRCGI_SS_POINT
 #define sCamStatePrev_T CRCGIV40_CamStatePrev
 #define sCamStatePrev_S CRCGI_SS_POINT
+float GetLinearDepth(float2 uv)
+{
+    return ReShade_GetLinearizedDepth(uv);
+}
 float4 CamStateAt(int i) { return tex2Dlod(sCamState, float4((float(i) + 0.5) / 6.0, 0.5, 0, 0)); }
 // The motion search (Flow0) moves in whole steps of 2 pixels, so a sub-pixel shift of the whole picture (the jitter of TAA, DLSS or
 // FSR when it reaches ReShade unresolved, or what is left of a slow pan) never reaches it. Every history lookup adds the measured
 // shift (CamMotion, texel 5): where this pixel was last frame = uv - (motion + shift) * pixel size.
 float2 JitterDelta() { return CamStateAt(5).xy; }
+// The depth buffer's own sub-pixel shift (CamMotion, texel 5, zw), in full-resolution pixels. A TAA / DLSS / FSR upscaler jitters the
+// depth it hands to ReShade as well, so the depth-driven geometry (normals, thickness, contact occlusion, ray hits) shimmers by a
+// pixel with it. The shift is signed to be subtracted: GetStabilizedLinearDepth reads the current depth where last frame's samples
+// saw the same surface. Only the GI geometry uses it; the composite and the silhouette AA keep the raw depth that matches the
+// current BackBuffer.
+float2 DepthJitterDelta() { return CamStateAt(5).zw; }
+float GetStabilizedLinearDepth(float2 uv)
+{
+    return GetLinearDepth(clamp(uv - DepthJitterDelta() * CRCGI_PIXEL_SIZE, 0.5 * CRCGI_PIXEL_SIZE, 1.0 - 0.5 * CRCGI_PIXEL_SIZE));
+}
 float2 HistoryUV(float2 uv, float2 flow) { return uv - (flow + JitterDelta()) * CRCGI_PIXEL_SIZE; }
 // What reads the camera motion: the automatic field of view (and its debug view) and the world-space canvas.
 bool CamNeeded() { return AutoFOV != 0 || DebugView == 12 || OffscreenCanvas == 3; }
 // How still the camera is (0 = moving, 1 = still), from its speed this frame (CamState texel 4, percent of the screen height per
 // frame). With a still camera the per-frame jitter of settled cascade probes fades, so a converged picture
 // keeps one pattern: no shimmer, and the same work every frame.
-float StillCameraFactor() { return TemporalOn ? 1.0 - smoothstep(0.02, 0.15, CamStateAt(4).y) : 0.0; }
+// While the colour or the depth jitters (an upscaler is on) the damping fades too, so the R2 ray jitter stays active and averages the
+// upscaler's oscillation out.
+float StillCameraFactor()
+{
+    return TemporalOn ? (1.0 - smoothstep(0.02, 0.15, CamStateAt(4).y))
+                        * (1.0 - smoothstep(0.04, 0.20, max(length(JitterDelta()), length(DepthJitterDelta())))) : 0.0;
+}
 
 // Sky map and its previous frame.
 Texture2D<float4> CRCGIV40_SkyMap : register(TREG_CRCGIV40_SkyMap);
@@ -1093,10 +1113,7 @@ Texture2D<float4> CRCGIV40_SkyMapPrev : register(TREG_CRCGIV40_SkyMapPrev);
 // Basic helpers
 // ----------------------------------------------------------------------------
 
-float GetLinearDepth(float2 uv)
-{
-    return ReShade_GetLinearizedDepth(uv);
-}
+// GetLinearDepth is defined in 15_resources.fxh (next to GetStabilizedLinearDepth).
 
 // NaN / Inf guard, checked on the bits so no compiler can fold it away.
 bool IsBad(float3 v) { return any((asuint(v) & 0x7F800000u) == 0x7F800000u); }
@@ -4320,12 +4337,101 @@ float CamJitterRobustWeight(float3 r, float2 m)
     return r.z / (1.0 + dot(d, d) / 0.5625);
 }
 
-float4 CamJitterExport(float2 m, float wsum)
+// The same shift of the DEPTH buffer (DepthJitter). An upscaler jitters the depth it hands over too, and the geometry the GI builds from
+// it (normals, thickness, contact occlusion) shimmers with it. Last frame's depth is on the GeoPrev lattice (a plane fitted over each
+// texel's window, evaluated at the texel centre, so it has no phase of its own). Around the lattice point where this grid point was
+// (uv - round(flow)), a patch of 5 lattice points is matched against this frame's inverse depth 1 pixel apart (a 3 x 3 search); the
+// quadratic through the nine costs gives the sub-pixel shift. Only depth that varies counts: a point's weight is the smaller of the
+// cost's curvatures along x and y, times how far the two axes are independent (a single slope cannot tell the shift along itself), times
+// how well the patch fits. Flat walls and sky have none. The result has the shape of CamJitterResidual (shift in full-resolution
+// pixels, weight), so the same two-pass robust mean reduces it. GeoPrev holds half precision: only clear relief counts.
+float CamDepthPatchCost(float2 uvC, float2 o, float wn[5], float z0)
 {
-    if (!(wsum > 2.0) || !all(abs(m) < 1.5))
-        return float4(0, 0, 0, 0);
-    float2 j = sign(m) * max(abs(m) - 0.04, 0.0);
-    return float4(clamp(j, -1.0, 1.0) * smoothstep(2.0, 12.0, wsum), wsum, 0.0);
+    static const float2 P5[5] = { float2(0, 0), float2(1, 0), float2(-1, 0), float2(0, 1), float2(0, -1) };
+    float c = 0.0;
+    [unroll]
+    for (int k = 0; k < 5; k++)
+    {
+        float z = GetLinearDepth(uvC + P5[k] / RC_SIZE + o * CRCGI_PIXEL_SIZE);
+        if (z >= SkyDepthThreshold)
+            return 1.0e9;
+        float d = rcp(max(z, 1.0e-4)) * z0 - wn[k];
+        c += d * d;
+    }
+    return c;
+}
+
+float3 CamDepthJitterResidual(float2 g)
+{
+    static const float2 P5[5] = { float2(0, 0), float2(1, 0), float2(-1, 0), float2(0, 1), float2(0, -1) };
+    float2 px = CRCGI_PIXEL_SIZE;
+    float2 fr = round(tex2Dlod(sFlow0, float4(g, 0, 0)).xy);
+    float2 uvL = (floor((g - fr * px) * RC_SIZE) + 0.5) / RC_SIZE;      // last frame's lattice point under this grid point
+    if (any(uvL < 0.02) || any(uvL > 0.98))
+        return float3(0, 0, 0);
+    float wn[5];
+    float z0 = 1.0;
+    float relief = 0.0;
+    [unroll]
+    for (int k = 0; k < 5; k++)
+    {
+        float zp = tex2Dlod(sGeoPrev, float4(uvL + P5[k] / RC_SIZE, 0, 0)).z;
+        if (!(zp < SkyDepthThreshold))
+            return float3(0, 0, 0);
+        zp = max(zp, 1.0e-4);
+        if (k == 0)
+            z0 = zp;
+        wn[k] = rcp(zp) * z0;                                            // inverse depth relative to the centre's
+        relief = max(relief, abs(wn[k] - 1.0));
+    }
+    if (relief < 1.5e-3)
+        return float3(0, 0, 0);                                          // flat: nothing to measure, and nothing more to read
+    float2 uvC = uvL + fr * px;                                          // where that lattice point is now, on a whole pixel
+    float C[9];
+    float cmax = 0.0;
+    [unroll]
+    for (int i = 0; i < 9; i++)
+    {
+        C[i] = CamDepthPatchCost(uvC, float2(float(i % 3 - 1), float(i / 3 - 1)), wn, z0);
+        cmax = max(cmax, C[i]);
+    }
+    if (cmax >= 1.0e8)
+        return float3(0, 0, 0);                                          // sky inside the search
+    float colM = C[0] + C[3] + C[6], col0 = C[1] + C[4] + C[7], colP = C[2] + C[5] + C[8];
+    float rowM = C[0] + C[1] + C[2], row0 = C[3] + C[4] + C[5], rowP = C[6] + C[7] + C[8];
+    float cxx = (colP + colM - 2.0 * col0) / 6.0, cyy = (rowP + rowM - 2.0 * row0) / 6.0;
+    float cxy = (C[8] + C[0] - C[2] - C[6]) / 4.0;
+    float bx = (colP - colM) / 6.0, by = (rowP - rowM) / 6.0;
+    float2 curvZ = float2(2.0 * cxx, 2.0 * cyy);
+    float det = curvZ.x * curvZ.y - cxy * cxy;
+    if (!(curvZ.x > 0.0 && curvZ.y > 0.0 && det > 0.0))
+        return float3(0, 0, 0);
+    float2 e = -float2(curvZ.y * bx - cxy * by, curvZ.x * by - cxy * bx) / det;   // the minimum of the quadratic
+    if (any(abs(e) > 1.0))
+        return float3(0, 0, 0);                                          // outside the 3 x 3 search
+    float cmin = max((colM + col0 + colP) / 9.0 - (2.0 / 3.0) * (cxx + cyy) + 0.5 * (bx * e.x + by * e.y), 0.0);   // the quadratic's value at its minimum
+    float detail = saturate(min(curvZ.x, curvZ.y) / 1.0e-4);
+    float apert = saturate(4.0 * det / (curvZ.x * curvZ.y));
+    float good = saturate(1.0 - cmin / max(0.5 * (curvZ.x + curvZ.y), 1.0e-12));
+    return float3(e, detail * apert * good);
+}
+
+// A weighted mean of residuals (xyz = sum of weight * shift, sum of weight) as a shift: nothing below 2 weight, a deadzone of 0.04
+// pixels (measurement noise), held within 1 pixel, faded in up to a weight of 12.
+float2 CamJitterShift(float3 m)
+{
+    float2 mean = m.xy / max(m.z, 1.0e-6);
+    if (!(m.z > 2.0) || !all(abs(mean) < 1.5))
+        return float2(0, 0);
+    float2 j = sign(mean) * max(abs(mean) - 0.04, 0.0);
+    return clamp(j, -1.0, 1.0) * smoothstep(2.0, 12.0, m.z);
+}
+
+// Texel 5: xy = the colour's shift (HistoryUV subtracts it), zw = the depth's, with the sign flipped: GetStabilizedLinearDepth
+// subtracts it, so the depth is read where last frame's samples saw the same surface.
+float4 CamJitterExport(float3 mc, float3 md)
+{
+    return float4(CamJitterShift(mc), -CamJitterShift(md));
 }
 
 // Texel i of CamState: 0 = the estimate (from CamUpdate), 1-3 = the camera motion. It can be used when the fit rests on at least
@@ -4345,7 +4451,7 @@ float4 CamExport(int i, float4 est, float th[9], float v[CAM_SUMS])
 
 // The fit in one pixel: the 144 grid points summed in a loop, a plain fit then an outlier-resistant one. The compute build runs it
 // as one 16 x 9 thread group instead (each thread one grid point, the sums added up in group-shared memory), much faster. Each of
-// the four texels repeats the whole fit here; the fifth holds the camera cut and speed, the sixth the frame's sub-pixel shift. The
+// the four texels repeats the whole fit here; the fifth holds the camera cut and speed, the sixth the frame's sub-pixel shifts (colour and depth). The
 // fit (and its 9 x 9 solve) runs only while something reads it (CamNeeded); the cut, the speed and the shift always.
 float4 PS_CamMotion(float4 pos : SV_Position, float2 uv : TexCoord) : SV_Target
 {
@@ -4354,17 +4460,21 @@ float4 PS_CamMotion(float4 pos : SV_Position, float2 uv : TexCoord) : SV_Target
     int texel = int(pos.x);
     if (texel == 5)
     {
-        // The frame's sub-pixel shift (CamJitterResidual): a weighted mean, then the outlier-resistant one around it.
-        float3 m0 = float3(0, 0, 0);
+        // The frame's sub-pixel shift of the colour (CamJitterResidual) and of the depth (CamDepthJitterResidual): a weighted mean,
+        // then the outlier-resistant one around it, each.
+        float3 m0 = float3(0, 0, 0), d0 = float3(0, 0, 0);
         [loop]
         for (int k0 = 0; k0 < CAM_GRID_W * CAM_GRID_H; k0++)
         {
             float2 g = (float2(float(k0 % CAM_GRID_W), float(k0 / CAM_GRID_W)) + 0.5) / float2(CAM_GRID_W, CAM_GRID_H);
             float3 r = CamJitterResidual(g, tex2Dlod(sCamSamples, float4(g, 0, 0)));
             m0 += float3(r.xy * r.z, r.z);
+            float3 rd = CamDepthJitterResidual(g);
+            d0 += float3(rd.xy * rd.z, rd.z);
         }
         float2 mean0 = m0.xy / max(m0.z, 1.0e-6);
-        float3 m1 = float3(0, 0, 0);
+        float2 dmean0 = d0.xy / max(d0.z, 1.0e-6);
+        float3 m1 = float3(0, 0, 0), d1 = float3(0, 0, 0);
         [loop]
         for (int k1 = 0; k1 < CAM_GRID_W * CAM_GRID_H; k1++)
         {
@@ -4372,8 +4482,11 @@ float4 PS_CamMotion(float4 pos : SV_Position, float2 uv : TexCoord) : SV_Target
             float3 r = CamJitterResidual(g, tex2Dlod(sCamSamples, float4(g, 0, 0)));
             float w = CamJitterRobustWeight(r, mean0);
             m1 += float3(r.xy * w, w);
+            float3 rd = CamDepthJitterResidual(g);
+            float wd = CamJitterRobustWeight(rd, dmean0);
+            d1 += float3(rd.xy * wd, wd);
         }
-        return CamJitterExport(m1.xy / max(m1.z, 1.0e-6), m1.z);
+        return CamJitterExport(m1, d1);
     }
     float speed;
     float2 camFlow;
@@ -4507,7 +4620,7 @@ float PrepDepth(int ix, int iy, float2 uv, float2 px, float c)
 #if PREP_STORE == 1
     return g_PrepZ[g_PrepBase + iy * PREP_TILE + ix];
 #else
-    return max(GetLinearDepth(uv + (float2(ix, iy) - c) * px), 1e-4);
+    return max(GetStabilizedLinearDepth(uv + (float2(ix, iy) - c) * px), 1e-4);
 #endif
 }
 
@@ -4670,7 +4783,7 @@ void PS_Prep(float4 pos : SV_Position, float2 uv : TexCoord, out float4 geoZ : S
                 {
                     float2 u = uvc + dir * dist * px;
                     float zt = dot(pc, n) / min(dot(ViewPos(u, 1.0), n), -1e-3);   // depth of the tangent plane there
-                    float zs = GetLinearDepth((floor(u / px + 0.001) + 0.5) * px);
+                    float zs = GetStabilizedLinearDepth((floor(u / px + 0.001) + 0.5) * px);
                     if (zs > max(zt, zc) + gapZ || zs < min(zt, zc) - gapZ)
                         dEdge[k] = dist;
                     else
@@ -4687,7 +4800,7 @@ void PS_Prep(float4 pos : SV_Position, float2 uv : TexCoord, out float4 geoZ : S
                     float mid = floor(0.5 * (lo + dEdge[k]));
                     float2 u = uvc + dir * mid * px;
                     float zt = dot(pc, n) / min(dot(ViewPos(u, 1.0), n), -1e-3);
-                    float zs = GetLinearDepth((floor(u / px + 0.001) + 0.5) * px);
+                    float zs = GetStabilizedLinearDepth((floor(u / px + 0.001) + 0.5) * px);
                     if (zs > max(zt, zc) + gapZ || zs < min(zt, zc) - gapZ)
                         dEdge[k] = mid;
                     else
@@ -5647,7 +5760,7 @@ float4 PS_GeoFull(float4 pos : SV_Position, float2 uv : TexCoord) : SV_Target
 #if CRCGI_TILE_GEOFULL
     float z = GeoTileDepth(int2(0, 0));
 #else
-    float z = GetLinearDepth(uv);
+    float z = GetStabilizedLinearDepth(uv);
 #endif
     if (z >= SkyDepthThreshold)
         return float4(0.0, 0.0, 0.0, z);
@@ -5707,8 +5820,8 @@ float4 PS_GeoFull(float4 pos : SV_Position, float2 uv : TexCoord) : SV_Target
             float da = GeoTileDepth(offset) - z;
             float db = GeoTileDepth(-offset) - z;
 #else
-            float da = GetLinearDepth(uv + o) - z;
-            float db = GetLinearDepth(uv - o) - z;
+            float da = GetStabilizedLinearDepth(uv + o) - z;
+            float db = GetStabilizedLinearDepth(uv - o) - z;
 #endif
             if (da > 0.0 && db > 0.0)
                 ext = max(ext, min(da, db));
@@ -6002,7 +6115,7 @@ float ContactBitmask(float2 uv, float z, float3 n, float2 pix, out float blocker
                 if (any(uvS < 0.0) || any(uvS >= 1.0))
                     break;
                 uvS = (floor(uvS / CRCGI_PIXEL_SIZE) + 0.5) * CRCGI_PIXEL_SIZE;
-                float zS = GetLinearDepth(uvS);
+                float zS = GetStabilizedLinearDepth(uvS);
                 if (zS <= 0.0 || zS >= SkyDepthThreshold)
                     continue;
                 float thick = BlockerThickness(tex2Dlod(sGeoN, float4(uvS, 0, 0)).zw, zS);
@@ -6081,7 +6194,7 @@ float ContactBitmask(float2 uv, float z, float3 n, float2 pix, out float blocker
 float4 ContactCore(float2 uv, float2 pix)
 {
     uv = ContactAnchor(uv);
-    float z = GetLinearDepth(uv);
+    float z = GetStabilizedLinearDepth(uv);
     if (BitmaskThickness <= 0.0 || z >= SkyDepthThreshold || GetOcclusionDistanceFade(z) <= 0.001)
         return float4(1, z, 0, 0);                     // sky, or beyond Max Occlusion Distance: open
     z = max(z, 1e-4);
@@ -6518,7 +6631,9 @@ float4 PS_Debug(float4 pos : SV_Position, float2 uv : TexCoord) : SV_Target
 // (144 -> 72 -> 36 -> 18 -> 9 -> all), so a handful of barriers instead of one tree per value.
 groupshared float CRCGI_CamShared[72 * CAM_SUMS];
 groupshared float3 CRCGI_CamJit[144];
+groupshared float3 CRCGI_CamJitZ[144];
 groupshared float2 CRCGI_CamJitMean;
+groupshared float2 CRCGI_CamJitZMean;
 
 void CRCGI_CamGroupSum(inout float v[CAM_SUMS], uint gi)
 {
@@ -6725,28 +6840,40 @@ void CS_CamMotion(uint3 gtid : SV_GroupThreadID, uint gi : SV_GroupIndex)
 {
     float2 g = (float2(gtid.xy) + 0.5) / float2(16.0, 9.0);
     float4 s = tex2Dlod(sCamSamples, float4(g, 0, 0));
-    // Texel 5, the frame's sub-pixel shift (CamJitterResidual): every thread its point, then a weighted mean and the
-    // outlier-resistant one around it, each summed by one thread from group-shared memory (144 values; cheaper than a tree).
+    // Texel 5, the frame's sub-pixel shifts (CamJitterResidual for the colour, CamDepthJitterResidual for the depth): every thread its
+    // point, then a weighted mean and the outlier-resistant one around it, each summed by one thread from group-shared memory
+    // (144 values; cheaper than a tree).
     float3 jr = CamJitterResidual(g, s);
+    float3 jd = CamDepthJitterResidual(g);
     CRCGI_CamJit[gi] = float3(jr.xy * jr.z, jr.z);
+    CRCGI_CamJitZ[gi] = float3(jd.xy * jd.z, jd.z);
     GroupMemoryBarrierWithGroupSync();
     if (gi == 0)
     {
-        float3 m = float3(0, 0, 0);
+        float3 m = float3(0, 0, 0), n = float3(0, 0, 0);
         for (uint k = 0; k < 144; k++)
+        {
             m += CRCGI_CamJit[k];
+            n += CRCGI_CamJitZ[k];
+        }
         CRCGI_CamJitMean = m.xy / max(m.z, 1.0e-6);
+        CRCGI_CamJitZMean = n.xy / max(n.z, 1.0e-6);
     }
     GroupMemoryBarrierWithGroupSync();
     float jw = CamJitterRobustWeight(jr, CRCGI_CamJitMean);
+    float jwd = CamJitterRobustWeight(jd, CRCGI_CamJitZMean);
     CRCGI_CamJit[gi] = float3(jr.xy * jw, jw);
+    CRCGI_CamJitZ[gi] = float3(jd.xy * jwd, jwd);
     GroupMemoryBarrierWithGroupSync();
     if (gi == 5)
     {
-        float3 m = float3(0, 0, 0);
+        float3 m = float3(0, 0, 0), n = float3(0, 0, 0);
         for (uint k = 0; k < 144; k++)
+        {
             m += CRCGI_CamJit[k];
-        CRCGI_Out0[uint2(5, 0)] = CamJitterExport(m.xy / max(m.z, 1.0e-6), m.z);
+            n += CRCGI_CamJitZ[k];
+        }
+        CRCGI_Out0[uint2(5, 0)] = CamJitterExport(m, n);
     }
     float speed;
     float2 camFlow;
@@ -6794,7 +6921,7 @@ void CS_GeoFull(uint3 id : SV_DispatchThreadID, uint3 gtid : SV_GroupThreadID, u
     for (uint i = gi; i < GEO_TILE * GEO_TILE; i += 64)
     {
         int2 pixel = geoOrigin + int2(i % GEO_TILE, i / GEO_TILE);
-        GeoTile[i] = GetLinearDepth((float2(pixel) + 0.5) * CRCGI_PIXEL_SIZE);
+        GeoTile[i] = GetStabilizedLinearDepth((float2(pixel) + 0.5) * CRCGI_PIXEL_SIZE);
     }
     {
         int2 geoAt = GeoSource(int2(id.xy)) - geoOrigin;
@@ -6857,7 +6984,7 @@ void CS_Prep(uint3 id : SV_DispatchThreadID, uint3 gtid : SV_GroupThreadID, uint
         for (uint i = gi; i < PREP_TILE * PREP_TILE; i += 64)
         {
             const int2 p = origin + int2(i % PREP_TILE, i / PREP_TILE);
-            g_PrepZ[i] = max(GetLinearDepth((float2(p) + 0.5) * CRCGI_PIXEL_SIZE), 1e-4);
+            g_PrepZ[i] = max(GetStabilizedLinearDepth((float2(p) + 0.5) * CRCGI_PIXEL_SIZE), 1e-4);
         }
         g_PrepBase = int(gtid.y) * CRCGI_RESOLUTION_DIVISOR * PREP_TILE + int(gtid.x) * CRCGI_RESOLUTION_DIVISOR;
         GroupMemoryBarrierWithGroupSync();

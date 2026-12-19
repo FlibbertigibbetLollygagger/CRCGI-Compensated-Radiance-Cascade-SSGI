@@ -581,28 +581,40 @@ void CS_CamMotion(uint3 gtid : SV_GroupThreadID, uint gi : SV_GroupIndex)
 {
     float2 g = (float2(gtid.xy) + 0.5) / float2(16.0, 9.0);
     float4 s = tex2Dlod(sCamSamples, float4(g, 0, 0));
-    // Texel 5, the frame's sub-pixel shift (CamJitterResidual): every thread its point, then a weighted mean and the
-    // outlier-resistant one around it, each summed by one thread from group-shared memory (144 values; cheaper than a tree).
+    // Texel 5, the frame's sub-pixel shifts (CamJitterResidual for the colour, CamDepthJitterResidual for the depth): every thread its
+    // point, then a weighted mean and the outlier-resistant one around it, each summed by one thread from group-shared memory
+    // (144 values; cheaper than a tree).
     float3 jr = CamJitterResidual(g, s);
+    float3 jd = CamDepthJitterResidual(g);
     CRCGI_CamJit[gi] = float3(jr.xy * jr.z, jr.z);
+    CRCGI_CamJitZ[gi] = float3(jd.xy * jd.z, jd.z);
     GroupMemoryBarrierWithGroupSync();
     if (gi == 0)
     {
-        float3 m = float3(0, 0, 0);
+        float3 m = float3(0, 0, 0), n = float3(0, 0, 0);
         for (uint k = 0; k < 144; k++)
+        {
             m += CRCGI_CamJit[k];
+            n += CRCGI_CamJitZ[k];
+        }
         CRCGI_CamJitMean = m.xy / max(m.z, 1.0e-6);
+        CRCGI_CamJitZMean = n.xy / max(n.z, 1.0e-6);
     }
     GroupMemoryBarrierWithGroupSync();
     float jw = CamJitterRobustWeight(jr, CRCGI_CamJitMean);
+    float jwd = CamJitterRobustWeight(jd, CRCGI_CamJitZMean);
     CRCGI_CamJit[gi] = float3(jr.xy * jw, jw);
+    CRCGI_CamJitZ[gi] = float3(jd.xy * jwd, jwd);
     GroupMemoryBarrierWithGroupSync();
     if (gi == 5)
     {
-        float3 m = float3(0, 0, 0);
+        float3 m = float3(0, 0, 0), n = float3(0, 0, 0);
         for (uint k = 0; k < 144; k++)
+        {
             m += CRCGI_CamJit[k];
-        CRCGI_Out0[uint2(5, 0)] = CamJitterExport(m.xy / max(m.z, 1.0e-6), m.z);
+            n += CRCGI_CamJitZ[k];
+        }
+        CRCGI_Out0[uint2(5, 0)] = CamJitterExport(m, n);
     }
     float speed;
     float2 camFlow;
@@ -645,7 +657,9 @@ GROUP_SUM = r'''
 // (144 -> 72 -> 36 -> 18 -> 9 -> all), so a handful of barriers instead of one tree per value.
 groupshared float CRCGI_CamShared[72 * CAM_SUMS];
 groupshared float3 CRCGI_CamJit[144];
+groupshared float3 CRCGI_CamJitZ[144];
 groupshared float2 CRCGI_CamJitMean;
+groupshared float2 CRCGI_CamJitZMean;
 
 void CRCGI_CamGroupSum(inout float v[CAM_SUMS], uint gi)
 {

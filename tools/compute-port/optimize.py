@@ -39,7 +39,7 @@ float PrepDepth(int ix, int iy, float2 uv, float2 px, float c)
 #if PREP_STORE == 1
     return g_PrepZ[g_PrepBase + iy * PREP_TILE + ix];
 #else
-    return max(GetLinearDepth(uv + (float2(ix, iy) - c) * px), 1e-4);
+    return max(GetStabilizedLinearDepth(uv + (float2(ix, iy) - c) * px), 1e-4);
 #endif
 }
 """
@@ -56,7 +56,7 @@ PREP_PROLOGUE = """#if PREP_STORE == 1
         for (uint i = gi; i < PREP_TILE * PREP_TILE; i += 64)
         {
             const int2 p = origin + int2(i % PREP_TILE, i / PREP_TILE);
-            g_PrepZ[i] = max(GetLinearDepth((float2(p) + 0.5) * CRCGI_PIXEL_SIZE), 1e-4);
+            g_PrepZ[i] = max(GetStabilizedLinearDepth((float2(p) + 0.5) * CRCGI_PIXEL_SIZE), 1e-4);
         }
         g_PrepBase = int(gtid.y) * CRCGI_RESOLUTION_DIVISOR * PREP_TILE + int(gtid.x) * CRCGI_RESOLUTION_DIVISOR;
         GroupMemoryBarrierWithGroupSync();
@@ -74,7 +74,7 @@ def optimize(t, fail):
     # Prep.
     end = '#else\n    #define PREP_M 2\n    #define PREP_W 8\n#endif\n'     # the end of the Prep window table (divisor 4)
     t = once(t, end, end + PREP_STORAGE, 'prep storage')
-    t = once(t, '        float z = max(GetLinearDepth(uv + (float2(ix, iy) - c) * px), 1e-4);\n        zw[k] = z;',
+    t = once(t, '        float z = max(GetStabilizedLinearDepth(uv + (float2(ix, iy) - c) * px), 1e-4);\n        zw[k] = z;',
              '        float z = PrepDepth(ix, iy, uv, px, c);\n        PREP_ZW_STORE(k, z);', 'prep window')
     for name in ('PS_Prep', 'PrepPlaneFit'):
         spans = function_spans(t).get(name)

@@ -103,7 +103,7 @@ void PS_Prep(float4 pos : SV_Position, float2 uv : TexCoord, out float4 geoZ : S
     for (int k = 0; k < PREP_W * PREP_W; k++)
     {
         int ix = k % PREP_W, iy = k / PREP_W;
-        float z = max(GetLinearDepth(uv + (float2(ix, iy) - c) * px), 1e-4);
+        float z = max(GetStabilizedLinearDepth(uv + (float2(ix, iy) - c) * px), 1e-4);
         zw[k] = z;
         bool core = ix >= PREP_M && ix < PREP_M + CRCGI_RESOLUTION_DIVISOR && iy >= PREP_M && iy < PREP_M + CRCGI_RESOLUTION_DIVISOR;
         if (core && z < zmin)
@@ -191,7 +191,7 @@ void PS_Prep(float4 pos : SV_Position, float2 uv : TexCoord, out float4 geoZ : S
                 {
                     float2 u = uvc + dir * dist * px;
                     float zt = dot(pc, n) / min(dot(ViewPos(u, 1.0), n), -1e-3);   // depth of the tangent plane there
-                    float zs = GetLinearDepth((floor(u / px + 0.001) + 0.5) * px);
+                    float zs = GetStabilizedLinearDepth((floor(u / px + 0.001) + 0.5) * px);
                     if (zs > max(zt, zc) + gapZ || zs < min(zt, zc) - gapZ)
                         dEdge[k] = dist;
                     else
@@ -208,7 +208,7 @@ void PS_Prep(float4 pos : SV_Position, float2 uv : TexCoord, out float4 geoZ : S
                     float mid = floor(0.5 * (lo + dEdge[k]));
                     float2 u = uvc + dir * mid * px;
                     float zt = dot(pc, n) / min(dot(ViewPos(u, 1.0), n), -1e-3);
-                    float zs = GetLinearDepth((floor(u / px + 0.001) + 0.5) * px);
+                    float zs = GetStabilizedLinearDepth((floor(u / px + 0.001) + 0.5) * px);
                     if (zs > max(zt, zc) + gapZ || zs < min(zt, zc) - gapZ)
                         dEdge[k] = mid;
                     else

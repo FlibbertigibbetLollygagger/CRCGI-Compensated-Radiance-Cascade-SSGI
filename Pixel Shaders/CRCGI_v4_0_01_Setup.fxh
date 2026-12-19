@@ -293,7 +293,7 @@ uniform float Intensity <
     ui_type = "slider"; ui_min = 0.0; ui_max = 8.0;
     ui_label = "GI Intensity";
     ui_tooltip = "Master level of the GI that is added to the image. At 0 no indirect light is added.\nOcclusion can still run. Raise it to add bounce light. Debug views can force GI passes.\nDebug View > GI Only shows the light by itself (it ignores this slider and uses Debug Gain),\nso you can judge the light before you add it.\nEvery other slider shapes the light, this one scales the result: set it last.";
-> = 2.0;
+> = 1.7;
 
 
 uniform float DarkSurfacesBlock <
@@ -301,7 +301,7 @@ uniform float DarkSurfacesBlock <
     ui_type = "slider"; ui_min = 0.0; ui_max = 3.0; ui_step = 0.01;
     ui_label = "Dark Surface Light Absorption";
     ui_tooltip = "How much light dark surfaces soak up instead of passing on: the darker a surface, the\nthicker its hit band, so rays that pass behind a dark object (armour, rock faces, shadowed\nbark) are blocked by it instead of picking up the bright light behind it. Dark objects then\ndarken their surroundings. 0 = off, higher = stronger.\nWhat counts as dark is set by Surface Bounce Threshold. The thicker band is still limited by\nMax Hit Thickness.";
-> = 0.2;
+> = 0.5;
 
 uniform float GITemperature <
     ui_category = "Setup"; ui_category_closed = false;
@@ -373,7 +373,7 @@ uniform int GameTonemap <
 #if !CRCGI_ADVANCED_SETTINGS && !CRCGI_EXPERT_MODE
     hidden = true;
 #endif
-> = 4;
+> = 2;
 
 uniform int OutputTonemap <
     ui_category = "Tonemapper Conversion (ADV)"; ui_category_closed = true;
@@ -384,7 +384,7 @@ uniform int OutputTonemap <
 #if !CRCGI_ADVANCED_SETTINGS && !CRCGI_EXPERT_MODE
     hidden = true;
 #endif
-> = 4;
+> = 2;
 
 uniform bool MatchMidGrey <
     ui_category = "Tonemapper Conversion (ADV)"; ui_category_closed = true;
@@ -656,7 +656,7 @@ uniform float MultibounceAmount <
     ui_type = "slider"; ui_min = 0.0; ui_max = 2.0; ui_step = 0.01;
     ui_label = "Multibounce Strength";
     ui_tooltip = "How much of last frame's GI a hit surface passes on (times its reflectance). 0 = no\nmultibounce. 1 = physical for the GI you see (it includes GI Intensity, so raising the\nintensity raises the bounce too). Above 1 rooms and caves glow. It always settles: the loop\nis held below 0.9 per bounce.\nIt is scaled down by Relit Pickup Bias, because the relit pickup already passes bounce on.";
-> = 1.0;
+> = 1.1;
 
 uniform float MultibounceAlbedo <
     ui_category = "Multibounce"; ui_category_closed = true;
@@ -666,7 +666,7 @@ uniform float MultibounceAlbedo <
 #if !CRCGI_ADVANCED_SETTINGS && !CRCGI_EXPERT_MODE
     hidden = true;
 #endif
-> = 0.25;
+> = 0.35;
 
 uniform int MultibounceFromCascade <
     ui_category = "Multibounce"; ui_category_closed = true;
@@ -686,7 +686,7 @@ uniform float MultibounceSpread <
 #if !CRCGI_EXPERT_MODE
     hidden = true;
 #endif
-> = 1.0;
+> = 0.9;
 
 uniform float MultibounceSurfaceMatch <
     ui_category = "Multibounce"; ui_category_closed = true;
@@ -711,7 +711,7 @@ uniform float BounceContrast <
 #if !CRCGI_ADVANCED_SETTINGS && !CRCGI_EXPERT_MODE
     hidden = true;
 #endif
-> = 0.86;
+> = 1.0;
 
 uniform float BouncePivot <
     ui_category = "Bounce Shaping (ADV)"; ui_category_closed = true;
@@ -746,7 +746,7 @@ uniform float SaturationBoost <
 #if !CRCGI_ADVANCED_SETTINGS && !CRCGI_EXPERT_MODE
     hidden = true;
 #endif
-> = 1.0;
+> = 1.2;
 
 uniform float BlueFilter <
     ui_category = "Colors & Temperature (ADV)"; ui_category_closed = true;
@@ -756,7 +756,7 @@ uniform float BlueFilter <
 #if !CRCGI_ADVANCED_SETTINGS && !CRCGI_EXPERT_MODE
     hidden = true;
 #endif
-> = 0.415;
+> = 0.2;
 
 uniform float BlueFilterHue <
     ui_category = "Colors & Temperature (ADV)"; ui_category_closed = true;
@@ -766,7 +766,7 @@ uniform float BlueFilterHue <
 #if !CRCGI_ADVANCED_SETTINGS && !CRCGI_EXPERT_MODE
     hidden = true;
 #endif
-> = 0.39;
+> = 0.67;
 
 uniform float BlueFilterWidth <
     ui_category = "Colors & Temperature (ADV)"; ui_category_closed = true;
@@ -776,7 +776,7 @@ uniform float BlueFilterWidth <
 #if !CRCGI_ADVANCED_SETTINGS && !CRCGI_EXPERT_MODE
     hidden = true;
 #endif
-> = 0.3;
+> = 0.4;
 
 uniform float RedFilter <
     ui_category = "Colors & Temperature (ADV)"; ui_category_closed = true;
@@ -786,7 +786,7 @@ uniform float RedFilter <
 #if !CRCGI_ADVANCED_SETTINGS && !CRCGI_EXPERT_MODE
     hidden = true;
 #endif
-> = 0.37;
+> = 0.2;
 
 uniform float RedFilterHue <
     ui_category = "Colors & Temperature (ADV)"; ui_category_closed = true;
@@ -796,7 +796,7 @@ uniform float RedFilterHue <
 #if !CRCGI_ADVANCED_SETTINGS && !CRCGI_EXPERT_MODE
     hidden = true;
 #endif
-> = 0.05;
+> = 0.01;
 
 uniform float RedFilterWidth <
     ui_category = "Colors & Temperature (ADV)"; ui_category_closed = true;
@@ -816,7 +816,7 @@ uniform float GreenFilter <
 #if !CRCGI_ADVANCED_SETTINGS && !CRCGI_EXPERT_MODE
     hidden = true;
 #endif
-> = 0.225;
+> = 0.2;
 
 uniform float GreenFilterHue <
     ui_category = "Colors & Temperature (ADV)"; ui_category_closed = true;
@@ -826,7 +826,7 @@ uniform float GreenFilterHue <
 #if !CRCGI_ADVANCED_SETTINGS && !CRCGI_EXPERT_MODE
     hidden = true;
 #endif
-> = 0.333333;
+> = 0.33;
 
 uniform float GreenFilterWidth <
     ui_category = "Colors & Temperature (ADV)"; ui_category_closed = true;
@@ -862,21 +862,21 @@ uniform float OcclusionAmount <
     ui_type = "slider"; ui_min = -1.0; ui_max = 2.0; ui_step = 0.01;
     ui_label = "Occlusion Amount";
     ui_tooltip = "How much darker places that are more enclosed than their surroundings get (crevices, joints,\ncorners, the foot of an object, the ground under an overhang). Higher = darker; above 1 the\ndarkening keeps deepening (2 = twice the contrast of 1). 0 = off and every occlusion pass is\nskipped (it costs nothing). Below 0 the opposite: those places get more bounce light, as if\nthe walls around them filled them with light (-1 strongest).\nLook at Debug View > Occlusion.";
-> = 1.0;
+> = 1.65;
 
 uniform float OcclusionPenumbra <
     ui_category = "Occlusion"; ui_category_closed = true;
     ui_type = "slider"; ui_min = 0.0; ui_max = 2.0; ui_step = 0.01;
     ui_label = "Occlusion Penumbra";
     ui_tooltip = "Spreads the outer blur taps with blocker distance. Inner taps stay close for contact detail.\nSet to 0 for a fixed radius.";
-> = 0.6;
+> = 1.0;
 
 uniform float SkyOcclusionTolerance <
     ui_category = "Occlusion"; ui_category_closed = true;
     ui_type = "slider"; ui_min = 0.0; ui_max = 0.9; ui_step = 0.01;
     ui_label = "Sky Occlusion Tolerance";
     ui_tooltip = "Overhangs, arches, eaves and ladders above a place (what the broad stage finds on the side\nof each slice that points up) shade it from the sky, on top of the contact occlusion. This\nis how much of the sky above may be blocked before that starts: 0 = any overhang shades,\nhigher = only deep cover does. It follows Occlusion Amount and the Sky Occlusion Contrast\ncurve, and needs Broad Range above 0.";
-> = 0.05;
+> = 0.3;
 
 uniform float ContactRadiusTexels <
     ui_category = "Occlusion"; ui_category_closed = true;
@@ -896,7 +896,7 @@ uniform float BroadRangeTexels <
 #if !CRCGI_ADVANCED_SETTINGS && !CRCGI_EXPERT_MODE
     hidden = true;
 #endif
-> = 32.0;
+> = 38.0;
 
 uniform float BroadStrength <
     ui_category = "Occlusion"; ui_category_closed = true;
@@ -906,7 +906,7 @@ uniform float BroadStrength <
 #if !CRCGI_ADVANCED_SETTINGS && !CRCGI_EXPERT_MODE
     hidden = true;
 #endif
-> = 1.0;
+> = 1.25;
 
 uniform float OcclusionSurroundTexels <
     ui_category = "Occlusion"; ui_category_closed = true;
@@ -916,7 +916,7 @@ uniform float OcclusionSurroundTexels <
 #if !CRCGI_ADVANCED_SETTINGS && !CRCGI_EXPERT_MODE
     hidden = true;
 #endif
-> = 5.0;
+> = 7.45;
 
 uniform float ContactBiasTexels <
     ui_category = "Occlusion"; ui_category_closed = true;
@@ -926,7 +926,7 @@ uniform float ContactBiasTexels <
 #if !CRCGI_EXPERT_MODE
     hidden = true;
 #endif
-> = 0.8;
+> = 1.0;
 
 uniform int BitmaskSlices <
     ui_category = "Occlusion"; ui_category_closed = true;
@@ -966,7 +966,7 @@ uniform float BitmaskStepPower <
 #if !CRCGI_EXPERT_MODE
     hidden = true;
 #endif
-> = 1.1;
+> = 1.05;
 
 uniform float BitmaskThickness <
     ui_category = "Occlusion"; ui_category_closed = true;
@@ -976,7 +976,7 @@ uniform float BitmaskThickness <
 #if !CRCGI_EXPERT_MODE
     hidden = true;
 #endif
-> = 0.55;
+> = 0.5;
 
 
 // ============================================================================
@@ -1219,14 +1219,14 @@ uniform float EmitterThreshold <
     ui_type = "slider"; ui_min = 0.1; ui_max = 1.0;
     ui_label = "Emitter Threshold";
     ui_tooltip = "Brightness above which a surface counts as a light source (an emitter) and gets Emitter\nBoost. Look at Debug View > Emitters: orange pixels are what the shader treats as emitters.\nRaise the threshold until only real lamps, fire and sunlit spots are orange, lower it if\nlamps are not.";
-> = 0.48;
+> = 0.4;
 
 uniform float SurfaceBounceThreshold <
     ui_category = "Light Pickup"; ui_category_closed = true;
     ui_type = "slider"; ui_min = 0.0; ui_max = 0.3; ui_step = 0.001;
     ui_label = "Surface Bounce Threshold";
     ui_tooltip = "The surface brightness at which a surface counts for half as a source of bounce light.\nDimmer surfaces count less and brighter ones more, smoothly, with no cutoff. Raise it to\nkeep shadowed and dark surfaces from lighting their surroundings. Debug View > Emitters\nshows what is sampled (grey = ordinary surfaces, black = nothing sampled).";
-> = 0.145;
+> = 0.1;
 
 uniform float PreFilterGamma <
     ui_category = "Light Pickup"; ui_category_closed = true;
@@ -1236,7 +1236,7 @@ uniform float PreFilterGamma <
 #if !CRCGI_EXPERT_MODE
     hidden = true;
 #endif
-> = 1.165;
+> = 1.0;
 
 uniform float PickupBlurTexels <
     ui_category = "Light Pickup"; ui_category_closed = true;
@@ -1246,7 +1246,7 @@ uniform float PickupBlurTexels <
 #if !CRCGI_EXPERT_MODE
     hidden = true;
 #endif
-> = 0.65;
+> = 0.8;
 
 uniform float EmitterSensitivity <
     ui_category = "Light Pickup"; ui_category_closed = true;
@@ -1266,7 +1266,7 @@ uniform float EmitterBoost <
 #if !CRCGI_EXPERT_MODE
     hidden = true;
 #endif
-> = 1.35;
+> = 1.45;
 
 uniform float MaxSampleLuminance <
     ui_category = "Light Pickup"; ui_category_closed = true;
@@ -1276,7 +1276,7 @@ uniform float MaxSampleLuminance <
 #if !CRCGI_EXPERT_MODE
     hidden = true;
 #endif
-> = 0.1;
+> = 0.11;
 
 uniform float RelitBias <
     ui_category = "Light Pickup"; ui_category_closed = true;
@@ -1372,7 +1372,7 @@ uniform float OcclusionDepthSharpness <
 #if !CRCGI_EXPERT_MODE
     hidden = true;
 #endif
-> = 0.45;
+> = 0.25;
 
 uniform float TemporalFrames <
     ui_category = "Denoiser (ADV)"; ui_category_closed = true;
@@ -1777,17 +1777,14 @@ uniform float MergeVisibilityTolerance <
 // ============================================================================
 
 uniform float DepthSeparationLimit <
-    ui_category = "Depth Separation (EXPERT)"; ui_category_closed = true;
+    ui_category = "Depth Separation"; ui_category_closed = true;
     ui_type = "slider"; ui_min = 0.05; ui_max = 20.0;
-    ui_label = "Depth Separation Limit (EXPERT)";
+    ui_label = "Depth Separation Limit";
     ui_tooltip = "A surface only receives bounce from something close to it in depth, measured relative to\ndistance. At this value the bounce has faded to zero, so a character or pole far in front of\na wall no longer tints it. Lower = stricter. 20 = effectively off.\nLong draw distances (a road running to the horizon) need a high value. See also Far Cascade\nSeparation Relax and Foreground-to-Background Block.";
-#if !CRCGI_EXPERT_MODE
-    hidden = true;
-#endif
-> = 0.83;
+> = 1.0;
 
 uniform float DepthSeparationSoftness <
-    ui_category = "Depth Separation (EXPERT)"; ui_category_closed = true;
+    ui_category = "Depth Separation"; ui_category_closed = true;
     ui_type = "slider"; ui_min = 0.05; ui_max = 1.0;
     ui_label = "Depth Separation Softness (EXPERT)";
     ui_tooltip = "How gradually the bounce fades out before the Depth Separation Limit. 1 = it starts fading\nat 0. A small value = full strength, then a sharp drop near the limit.";
@@ -1797,7 +1794,7 @@ uniform float DepthSeparationSoftness <
 > = 0.725;
 
 uniform float ForegroundBleedBlock <
-    ui_category = "Depth Separation (EXPERT)"; ui_category_closed = true;
+    ui_category = "Depth Separation"; ui_category_closed = true;
     ui_type = "slider"; ui_min = 0.0; ui_max = 1.0;
     ui_label = "Foreground-to-Background Block (EXPERT)";
     ui_tooltip = "Extra strictness when the light comes from something closer to the camera than the surface\nreceiving it. 0 = the same limit both ways, 1 = the limit shrinks to 40% for foreground\nemitters. Stops foreground objects from painting the background.";
@@ -1807,7 +1804,7 @@ uniform float ForegroundBleedBlock <
 > = 0.885;
 
 uniform float DepthSeparationFarRelax <
-    ui_category = "Depth Separation (EXPERT)"; ui_category_closed = true;
+    ui_category = "Depth Separation"; ui_category_closed = true;
     ui_type = "slider"; ui_min = 0.0; ui_max = 4.0; ui_step = 0.01;
     ui_label = "Far Cascade Separation Relax (EXPERT)";
     ui_tooltip = "Light that travels far across the screen usually comes from a surface at a different depth\n(the far end of a street or track), so the Depth Separation Limit rejects far hits much more\noften than near ones and the far cascades lose energy. This raises the limit for the far\ncascades: it is multiplied by 1 plus this times the cascade number. 0 = the same limit in\nevery cascade.";
@@ -1817,7 +1814,7 @@ uniform float DepthSeparationFarRelax <
 > = 0.15;
 
 uniform float DepthTolScaling <
-    ui_category = "Depth Separation (EXPERT)"; ui_category_closed = true;
+    ui_category = "Depth Separation"; ui_category_closed = true;
     ui_type = "slider"; ui_min = 0.0; ui_max = 1.0; ui_step = 0.01;
     ui_label = "Relative Depth Tolerances (long draw distance) (EXPERT)";
     ui_tooltip = "Fixes depth checks on games with a very long far plane (racing, flight, open worlds). Ray\nDepth Drift Limit and the small offsets in the depth comparisons are written in absolute\nlinear depth. When the whole area around the camera sits at depth 0.001-0.05 those values\nare bigger than the geometry there: nothing is separated, and everything near the car looks\nflat.\n1 = every one of them is scaled by the depth of the surface being tested (relative to\nTolerance Reference Depth), so they hold at any distance. 0 = absolute units.";
@@ -1827,7 +1824,7 @@ uniform float DepthTolScaling <
 > = 0.05;
 
 uniform float DepthTolReference <
-    ui_category = "Depth Separation (EXPERT)"; ui_category_closed = true;
+    ui_category = "Depth Separation"; ui_category_closed = true;
     ui_type = "slider"; ui_min = 0.001; ui_max = 1.0; ui_step = 0.001;
     ui_label = "Tolerance Reference Depth (EXPERT)";
     ui_tooltip = "The linear depth at which the depth checks keep exactly the value on their own sliders while\nRelative Depth Tolerances is above 0. Nearer surfaces get proportionally smaller tolerances,\nfarther ones larger. Set it to the depth where your slider values already look right (the\ntypical depth around the car or the camera). Does nothing while Relative Depth Tolerances is\n0.";
@@ -1929,7 +1926,7 @@ uniform float FacingCheckBias <
 #if !CRCGI_EXPERT_MODE
     hidden = true;
 #endif
-> = 0.6;
+> = 0.5;
 
 uniform int RayDepthModel <
     ui_category = "Hit Detection (EXPERT)"; ui_category_closed = true;
@@ -2373,18 +2370,38 @@ texture2D CRCGIV40_CamState     { Width = 6; Height = 1; Format = RGBA32F; };
 texture2D CRCGIV40_CamStatePrev { Width = 6; Height = 1; Format = RGBA32F; };
 sampler2D sCamState     { Texture = CRCGIV40_CamState;     MinFilter = POINT; MagFilter = POINT; MipFilter = POINT; };
 sampler2D sCamStatePrev { Texture = CRCGIV40_CamStatePrev; MinFilter = POINT; MagFilter = POINT; MipFilter = POINT; };
+float GetLinearDepth(float2 uv)
+{
+    return ReShade::GetLinearizedDepth(uv);
+}
 float4 CamStateAt(int i) { return tex2Dlod(sCamState, float4((float(i) + 0.5) / 6.0, 0.5, 0, 0)); }
 // The motion search (Flow0) moves in whole steps of 2 pixels, so a sub-pixel shift of the whole picture (the jitter of TAA, DLSS or
 // FSR when it reaches ReShade unresolved, or what is left of a slow pan) never reaches it. Every history lookup adds the measured
 // shift (CamMotion, texel 5): where this pixel was last frame = uv - (motion + shift) * pixel size.
 float2 JitterDelta() { return CamStateAt(5).xy; }
+// The depth buffer's own sub-pixel shift (CamMotion, texel 5, zw), in full-resolution pixels. A TAA / DLSS / FSR upscaler jitters the
+// depth it hands to ReShade as well, so the depth-driven geometry (normals, thickness, contact occlusion, ray hits) shimmers by a
+// pixel with it. The shift is signed to be subtracted: GetStabilizedLinearDepth reads the current depth where last frame's samples
+// saw the same surface. Only the GI geometry uses it; the composite and the silhouette AA keep the raw depth that matches the
+// current BackBuffer.
+float2 DepthJitterDelta() { return CamStateAt(5).zw; }
+float GetStabilizedLinearDepth(float2 uv)
+{
+    return GetLinearDepth(clamp(uv - DepthJitterDelta() * ReShade::PixelSize, 0.5 * ReShade::PixelSize, 1.0 - 0.5 * ReShade::PixelSize));
+}
 float2 HistoryUV(float2 uv, float2 flow) { return uv - (flow + JitterDelta()) * ReShade::PixelSize; }
 // What reads the camera motion: the automatic field of view (and its debug view) and the world-space canvas.
 bool CamNeeded() { return AutoFOV != 0 || DebugView == 12 || OffscreenCanvas == 3; }
 // How still the camera is (0 = moving, 1 = still), from its speed this frame (CamState texel 4, percent of the screen height per
 // frame). With a still camera the per-frame jitter of settled cascade probes fades, so a converged picture
 // keeps one pattern: no shimmer, and the same work every frame.
-float StillCameraFactor() { return TemporalOn ? 1.0 - smoothstep(0.02, 0.15, CamStateAt(4).y) : 0.0; }
+// While the colour or the depth jitters (an upscaler is on) the damping fades too, so the R2 ray jitter stays active and averages the
+// upscaler's oscillation out.
+float StillCameraFactor()
+{
+    return TemporalOn ? (1.0 - smoothstep(0.02, 0.15, CamStateAt(4).y))
+                        * (1.0 - smoothstep(0.04, 0.20, max(length(JitterDelta()), length(DepthJitterDelta())))) : 0.0;
+}
 
 // Sky map and its previous frame.
 texture2D CRCGIV40_SkyMap     { Width = SKYMAP_W; Height = SKYMAP_H; Format = RGBA16F; MipLevels = 7; };
@@ -2396,10 +2413,7 @@ sampler2D sSkyMapPrev { Texture = CRCGIV40_SkyMapPrev; MinFilter = POINT;  MagFi
 // Basic helpers
 // ----------------------------------------------------------------------------
 
-float GetLinearDepth(float2 uv)
-{
-    return ReShade::GetLinearizedDepth(uv);
-}
+// GetLinearDepth is defined in 15_resources.fxh (next to GetStabilizedLinearDepth).
 
 // NaN / Inf guard, checked on the bits so no compiler can fold it away.
 bool IsBad(float3 v) { return any((asuint(v) & 0x7F800000u) == 0x7F800000u); }

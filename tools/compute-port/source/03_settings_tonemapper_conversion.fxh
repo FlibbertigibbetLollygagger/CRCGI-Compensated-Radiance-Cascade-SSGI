@@ -26,7 +26,7 @@ uniform int GameTonemap <
                  "Used by Convert Tonemapper and by HDR Light Pickup. This curve always uses its published settings, only the Output "
                  "Tonemapper has tunables. ACES 2.0 uses simplified colour handling and the Gran Turismo 7 inverse is approximate for "
                  "saturated colours.";
-> = 4;
+> = 2;
 
 uniform int OutputTonemap <
     ui_category = "Tonemapper Conversion"; ui_category_closed = true;
@@ -37,7 +37,7 @@ uniform int OutputTonemap <
                  "Clipping and approximate inverses can still alter colors. Only used while Convert "
                  "Tonemapper is on.\n"
                  "The tunables below this one only act on the curve picked here.";
-> = 4;
+> = 2;
 
 uniform bool MatchMidGrey <
     ui_category = "Tonemapper Conversion"; ui_category_closed = true;

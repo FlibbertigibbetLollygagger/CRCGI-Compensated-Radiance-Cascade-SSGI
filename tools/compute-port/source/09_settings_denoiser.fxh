@@ -39,7 +39,7 @@ uniform float OcclusionDepthSharpness <
     ui_tooltip = "How strictly the Occlusion blur stays on the texel's own surface.\n"
                  "Higher = it stops at smaller depth steps (less smoothing across bumps and creases). Lower = more smoothing across "
                  "them.";
-> = 0.45;
+> = 0.25;
 
 uniform float TemporalFrames <
     ui_category = "Denoiser"; ui_category_closed = true;
