@@ -36,7 +36,7 @@ The light that comes back is accumulated over a few frames, filtered so it follo
 
 ### The compute add-on
 
-CRCGI comes in two builds. The **pixel shader** build is one normal ReShade effect that works everywhere ReShade does. The **compute** build moves almost all of the work into compute shaders through the CRCGI v3 Compute Offload add-on, on DirectX 11, DirectX 12 and Vulkan (older DirectX games can use it through DXVK). Compute shaders can share work between neighbouring pixels, run several small passes together, and skip passes that aren't needed, which a plain ReShade effect can't do. Both builds run the same pipeline and read the same presets. The compute build is the faster one.
+CRCGI comes in two builds. The **pixel shader** build is one normal ReShade effect that works everywhere ReShade does. The **compute** build moves almost all of the work into compute shaders through the CRCGI Compute Offload add-on, on DirectX 11, DirectX 12 and Vulkan (older DirectX games can use it through DXVK). Compute shaders can share work between neighbouring pixels, run several small passes together, and skip passes that aren't needed, which a plain ReShade effect can't do. Both builds run the same pipeline and read the same presets. The compute build is the faster one.
 
 The add-on also lets you exclude the game's UI from the effect but it is sometimes broken as I am not as familiar with this kind of thing as I am familiar with mathematics, and also shows a timing breakdown, and has a **For Nerds** tab that lists every pass in order, like a GPU profiler, with its cost, what it computes, and a live view of what it produced.
 
@@ -46,20 +46,20 @@ CTAO (Chord-Thickness Ambient Occlusion) is the occlusion system built into CRCG
 
 Ordinary screen-space ambient occlusion has to guess how thick every object is, because the depth buffer only shows the front of things. If it guesses too thin, walls stop casting shadows; if it guesses too thick, a lamp post casts a shadow as wide as a house onto the wall behind it, and you get dark halos. Most effects settle on one compromise for everything.
 
-CTAO measures the thickness instead. For every surface it finds the object's edges on screen and works out how deep the object probably is from how wide it is. A thin pole blocks light only as deep as a pole, and a wall blocks everything behind it. That measured thickness is what lets CTAO use a wide search radius without halos.
+CTAO measures the thickness instead. For every surface it finds the object's edges on screen and works out how deep the object probably is from how wide it is. A thin pole blocks light only as deep as a pole, and a wall blocks everything behind it. That measured thickness is what lets CTAO use a wide search radius without halos. It also uses the already calculated sky lighting data to occlude overhangs and tree based, or other such objects that need an upward shadow/occlusion treatment in a GI system.
 
 ## How it compares to the real thing
 
-When it is calibrated as carefully as the included Witcher 3 preset, CRCGI is a genuine alternative to The Witcher 3's own ray-traced GI and ambient occlusion. Its multibounce is richer, and its slight shimmer in dark areas ("boiling") is about the same. Where it falls behind is very thin geometry, such as Geralt's beard and hair: those are too thin for screen-space methods to measure reliably, so they can look noisier. Hair can also come out a little darker than without the effect. The game's own path-traced mode shows the same darkening on Jeraldo's beard and hair which is really funny, and CRCGI's is milder. All of this costs a fraction of what the ray-traced modes cost.
+When it is calibrated carefully, CRCGI is a genuine alternative to The Witcher 3's own ray-traced GI and ambient occlusion. Its multibounce is richer, and its slight shimmer in dark areas ("boiling") is about the same. Where it falls behind is very thin geometry, such as Geralt's beard and hair: those are too thin for screen-space methods to measure reliably, so they can look noisier. Hair can also come out a little darker than without the effect. The game's own path-traced mode shows the same darkening on Jeraldo's beard and hair which is really funny, and CRCGI's is milder. All of this costs a fraction of what the ray-traced modes cost.
 
 ## What it can't do
 
 CRCGI only knows what is on screen, so it can't be perfect.
 
-- **Hidden things don't exist to it.** A light source behind a wall, or behind the camera, adds nothing once the off-screen memory has forgotten it. The memory follows the camera's turns but fades with time and fast motion, and it is cleared on camera cuts.
+- **Hidden things don't exist to it.** A light source behind a wall, or behind the camera, adds nothing once the off-screen memory has forgotten it. The memory follows the camera's turns but clears with fast motion, and it is also cleared on camera cuts. World space mode (default option) uses calculated camera metrics to make the offscreen projection more accurate.
 - **The depth buffer is all the geometry it has.** Normals are rebuilt from depth, so very fine surface detail is lost, and thin features such as hair, grass and wires are hard to measure. The effect recognises them and deliberately treats them gently.
 - **Motion is estimated from the picture.** ReShade gives no camera data or motion vectors, so very fast motion, moving characters and sudden lighting changes are where history gets thrown away and the image can get briefly noisier.
-- **The field of view must be right.** The camera's field of view can't be read from the game. Set it in the Setup section, or let the automatic estimate follow it while the camera turns.
+- **The field of view must be right.** The camera's field of view can't be read from the game. Set it in the Setup section, or let the automatic estimate follow it while the camera turns. FOV estimation works reliably enough to be enabled by default.
 - **It adds to the game's lighting.** The light it picks up is the light the game already drew, so a game with no light in a place gives CRCGI nothing to bounce there.
 
 ## Installing
