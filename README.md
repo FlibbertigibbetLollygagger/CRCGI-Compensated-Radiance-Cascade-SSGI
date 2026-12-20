@@ -14,6 +14,9 @@ This compensated pipeline also compensates for Nvidia/AMD's lack of regard towar
 Give me performance data on Reddit or something, make pull requests, try improving this project for our own sake. I cannot measure every GPU, check every game, find every issue, but with your help it will get there over time. If you do not want to contribute to this project, you can still help by using this architecture to implement other advanced effects in ReShade. Many effects and pipeline designs are possible now, because we have a semi complete Compute Shader and G-Buffer is being rebuilt, so see what you can do with those and imporove them if need be. At the end of the day, this will go nowhere without a community, and I need your help to improve it. Many of you know graphics design or coding much better than me, and your skills, be it with AI or handwritten, are extremely appreciated.
 I never accepted 1spp RT/PT as a good real time rendering method. The drawbacks simply outweigh the benefits and 1spp RT/PT is a very very bad compromise and they usually lack the backbone of a good lighting system like accurate materials and BRDF models, and even though it might seem hyperbolic, those implementations are just as good or bad as CRCGI, minus their access to native game engine data and 3D world space, both of which are engineered around in CRCGI. This shader is made with gameplay in mind, not screeenshots. Many people still use **60 tier GPUs, and many users are stuck in 8GB of VRAM. Do not let your GPU model dictate if you deserve good graphics. Decide it on your own and take control.
 
+Comparison shots + some debug views:
+[Docs/v4_Screenshots.md](Docs/v4_Screenshots.md).
+
 Implementation and showcase in The Witcher 3 Remastered: 
 https://www.nexusmods.com/witcher3/mods/15843
 
