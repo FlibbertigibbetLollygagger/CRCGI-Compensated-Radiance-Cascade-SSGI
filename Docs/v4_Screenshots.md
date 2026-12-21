@@ -1,4 +1,4 @@
-In each pair, top photo is off and bottom one is on
+In each pair, top photo is off and bottom one is on. Taken with v4.0, does not include v4.0 Rev 2 shots
 
 
 <img width="2560" height="1440" alt="witcher3_2026_12_20_01_35_12_089" src="https://github.com/user-attachments/assets/53ac7330-d3d4-483d-8095-08bbd101ba72" />
