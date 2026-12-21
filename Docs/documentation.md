@@ -212,15 +212,15 @@ A ray that leaves the screen marches on through the off-screen canvas, or, in th
 
 ### Merging
 
-A cascade texel's result is `L = hit ? radiance : carry * parent(dir)`. The parent value of a direction comes from the four bilinear parent probes. The direction's four child directions (the cell split in four) are re-expressed in each parent's own frame, looked up in that parent's tile (bilinearly between its cells with Bilinear Direction Merge), and averaged with the parent weights. A child direction below a parent's horizon (`D . n_parent <= MergeHorizon`) is skipped for that parent, so light from behind a surface never crosses into a probe on the other side of a crease.
+A cascade texel's result is `L = hit ? radiance : carry * parent(dir)`. The parent value of a direction comes from the four bilinear parent probes. The direction's four child directions (the cell split in four) are re-expressed in each parent's own frame, looked up in that parent's tile (bilinearly between its cells with Bilinear Direction Merge), and averaged with the parent weights (each parent's light is also scaled by its segment visibility, below). A child direction below a parent's horizon (`D . n_parent <= MergeHorizon`) is skipped for that parent, so light from behind a surface never crosses into a probe on the other side of a crease.
 
 The parent weights are computed once per probe in the probe tables:
 
-`w_j = bilinear_j * ProbeWeight * SegmentVisibility`,
+`w_j = bilinear_j * ProbeWeight`, and a parent adds `w_j * SegmentVisibility_j * light_j`; the sum is divided by the sum of the `w_j` alone,
 
 `ProbeWeight = exp(-RelDepth * K) * (n . n_j)^ProbeNormalPower` (relative depth and normal), or `exp(-d^2 K / 4) * sat(0.75 n . n_j + 0.25)` with `d` the parent's distance from the receiver's tangent plane in probe spacings (surface plane), `K = ProbeDepthSharpness / (1 + MergeSharpnessFalloff * level)`.
 
-Merge Visibility checks three points along the straight segment from the child probe to each parent against the depth buffer; a surface that sticks out in front of the segment by more than the tolerance blocks it (`occ = sat((P.z - z_s) / (tol * P.z) - 1)`), so light does not leak through a thin wall between a probe and its parent.
+Merge Visibility checks three points along the straight segment from the child probe to each parent against the depth buffer; a surface that sticks out in front of the segment by more than the tolerance blocks it (`occ = sat((P.z - z_s) / (tol * P.z) - 1)`), so light does not leak through a thin wall between a probe and its parent. A hidden parent is not renormalised away: its share of the light is lost, not handed to the visible parents. The four visibilities travel in the probe table's R.w (6 bits each).
 
 Energy Carry scales what each merge hands down, `carry = EnergyCarry^(log2(end_{c+1} / end_c) / 2)` from Energy Carry From Cascade on. The far cascades see light from further away, which falls off with distance; the carry compensates for the energy the finite reach and the hit falloff take out.
 
@@ -306,7 +306,7 @@ and the luminance moments `(L, L^2)` are accumulated with the same weight, so ev
 
 ### Variance-guided a-trous filter
 
-Up to five passes (Denoise Iterations, 5 by default; the passes past the count are not dispatched) of a 5 x 5 B3-spline kernel (`3/8, 1/4, 1/16` per axis) with the tap spacing doubling every pass (`DenoiseStep * 2^i`, shrunk with depth by Denoise Distance Shrink), as in SVGF (Schied et al. 2017). A tap's weight is the kernel weight times
+Up to five passes (Denoise Iterations, 2 by default; the passes past the count are not dispatched) of a 5 x 5 B3-spline kernel (`3/8, 1/4, 1/16` per axis) with the tap spacing doubling every pass (`DenoiseStep * 2^i`, shrunk with depth by Denoise Distance Shrink), as in SVGF (Schied et al. 2017). A tap's weight is the kernel weight times
 
 - a geometry term: the tap's distance from the centre's tangent plane in footprints (`exp(-d^2 * sharpness)`), or its relative depth (`exp(-24 * RelDepth * sharpness)`), or its absolute depth difference;
 - a normal term `sat(0.75 n . n_t + 0.25)^power`;
@@ -436,7 +436,7 @@ GI checkerboarding is enabled by default for eligible far probes. Grouping indep
 | Tier | GI / contact / secondary divisors | Rays | Near / far steps | Slices / contact / broad | GI iterations | Compute GI checkerboard |
 |---|---|---|---|---|---|---|
 | Handheld / Steam Deck | 4 / 4 / 2 | 1 | 4 / 6 | 2 / 4 / 3 | 3 | On |
-| Visual to Performance (default) | 4 / 2 / 2 | 2 | 6 / 10 | 2 / 6 / 5 | 5 | On |
+| Visual to Performance (default) | 4 / 2 / 2 | 2 | 8 / 10 | 2 / 6 / 6 | 2 | On |
 | High End | 2 / 1 / 1 | 3 | 8 / 10 | 3 / 12 / 6 | 5 | Off |
 | Screenshot / Monster | 1 / 1 / 1 | 4 | 12 / 12 | 4 / 16 / 8 | 5 | Off |
 
@@ -468,12 +468,12 @@ Defaults below are fresh-install values. Layer attenuation is compute-only. The 
 |---|---|---|---|
 | Vertical Field of View | `FieldOfView` | 60.0 | Basic |
 | Automatic Field of View | `AutoFOV` | 1 | Basic |
-| Automatic FOV Response | `AutoFOVResponse` | 0.7 | Advanced |
+| Automatic FOV Response | `AutoFOVResponse` | 0.8 | Advanced |
 | Automatic FOV Strictness | `AutoFOVStrictness` | 0.4 | Advanced |
 | Sky Rejection Depth | `SkyDepthThreshold` | 1.0 | Basic |
-| GI Intensity | `Intensity` | 2 | Basic |
+| GI Intensity | `Intensity` | 1.2 | Basic |
 | Layer attenuation | `FogDimsLighting` | 1.0 | Advanced |
-| Dark Surface Light Absorption | `DarkSurfacesBlock` | 0.2 | Basic |
+| Dark Surface Light Absorption | `DarkSurfacesBlock` | 0.1 | Basic |
 | Color Balance (Cool / Warm) | `GITemperature` | 0.0 | Basic |
 | Dark Area Boost | `DarkAreaBoost` | 0.0 | Advanced |
 | Dark Area Threshold | `DarkAreaThreshold` | 1.0 | Advanced |
@@ -485,8 +485,8 @@ Defaults below are fresh-install values. Layer attenuation is compute-only. The 
 | Control | Identifier | Default | Level |
 |---|---|---|---|
 | Convert Tonemapper | `ConvertTonemapper` | 0 | Advanced |
-| Input Tonemapper (the game's) | `GameTonemap` | 4 | Advanced |
-| Output Tonemapper | `OutputTonemap` | 4 | Advanced |
+| Input Tonemapper (the game's) | `GameTonemap` | 2 | Advanced |
+| Output Tonemapper | `OutputTonemap` | 2 | Advanced |
 | Match Mid-Grey | `MatchMidGrey` | 1 | Advanced |
 | Keep Clipped Whites | `KeepClippedWhites` | 1 | Advanced |
 | Light Rays Pick Up After Conversion | `PickupAfterConversion` | 1 | Advanced |
@@ -524,16 +524,16 @@ Defaults below are fresh-install values. Layer attenuation is compute-only. The 
 |---|---|---|---|
 | Multibounce | `Multibounce` | 1 | Basic |
 | Multibounce Strength | `MultibounceAmount` | 1.0 | Basic |
-| Bounce Reflectance (estimate) | `MultibounceAlbedo` | 0.25 | Advanced |
+| Bounce Reflectance (estimate) | `MultibounceAlbedo` | 0.3 | Advanced |
 | Multibounce From Cascade | `MultibounceFromCascade` | 1 | Expert |
-| Multibounce Spread | `MultibounceSpread` | 1.0 | Expert |
-| Multibounce Surface Match | `MultibounceSurfaceMatch` | 0.6 | Expert |
+| Multibounce Spread | `MultibounceSpread` | 0.8 | Expert |
+| Multibounce Surface Match | `MultibounceSurfaceMatch` | 0.5 | Expert |
 
 ### Bounce Shaping
 
 | Control | Identifier | Default | Level |
 |---|---|---|---|
-| Bounce Contrast Curve | `BounceContrast` | 0.86 | Advanced |
+| Bounce Contrast Curve | `BounceContrast` | 1.0 | Advanced |
 | Bounce Curve Pivot | `BouncePivot` | 0.08 | Advanced |
 | Bounce Curve Max Gain | `BounceMaxGain` | 4.0 | Advanced |
 
@@ -541,15 +541,15 @@ Defaults below are fresh-install values. Layer attenuation is compute-only. The 
 
 | Control | Identifier | Default | Level |
 |---|---|---|---|
-| Bounce Saturation | `SaturationBoost` | 1 | Advanced |
-| Blue Light Filter | `BlueFilter` | 0.415 | Advanced |
-| Blue Filter Hue | `BlueFilterHue` | 0.39 | Advanced |
-| Blue Filter Hue Width | `BlueFilterWidth` | 0.3 | Advanced |
-| Red Light Filter | `RedFilter` | 0.37 | Advanced |
-| Red Filter Hue | `RedFilterHue` | 0.05 | Advanced |
+| Bounce Saturation | `SaturationBoost` | 0.6 | Advanced |
+| Blue Light Filter | `BlueFilter` | 0.0 | Advanced |
+| Blue Filter Hue | `BlueFilterHue` | 0.67 | Advanced |
+| Blue Filter Hue Width | `BlueFilterWidth` | 0.4 | Advanced |
+| Red Light Filter | `RedFilter` | 0.0 | Advanced |
+| Red Filter Hue | `RedFilterHue` | 0.01 | Advanced |
 | Red Filter Hue Width | `RedFilterWidth` | 0.28 | Advanced |
-| Green Light Filter | `GreenFilter` | 0.225 | Advanced |
-| Green Filter Hue | `GreenFilterHue` | 0.333333 | Advanced |
+| Green Light Filter | `GreenFilter` | 0.0 | Advanced |
+| Green Filter Hue | `GreenFilterHue` | 0.33 | Advanced |
 | Green Filter Hue Width | `GreenFilterWidth` | 0.4 | Advanced |
 | Surface Albedo Response | `AlbedoResponse` | 0.35 | Advanced |
 
@@ -558,28 +558,28 @@ Defaults below are fresh-install values. Layer attenuation is compute-only. The 
 | Control | Identifier | Default | Level |
 |---|---|---|---|
 | Occlusion Amount | `OcclusionAmount` | 1.0 | Basic |
-| Occlusion Penumbra | `OcclusionPenumbra` | 0.6 | Basic |
-| Sky Occlusion Tolerance | `SkyOcclusionTolerance` | 0.05 | Basic |
-| Contact Radius (texels) | `ContactRadiusTexels` | 10.0 | Advanced |
-| Broad Range (texels) | `BroadRangeTexels` | 32 | Advanced |
-| Broad Strength | `BroadStrength` | 1 | Advanced |
+| Occlusion Penumbra | `OcclusionPenumbra` | 0.5 | Basic |
+| Sky Occlusion Tolerance | `SkyOcclusionTolerance` | 0.1 | Basic |
+| Contact Radius (texels) | `ContactRadiusTexels` | 4.75 | Advanced |
+| Broad Range (texels) | `BroadRangeTexels` | 38.0 | Advanced |
+| Broad Strength | `BroadStrength` | 1.15 | Advanced |
 | Occlusion Surround (texels) | `OcclusionSurroundTexels` | 5 | Advanced |
-| Contact Depth Bias (texels) | `ContactBiasTexels` | 0.8 | Expert |
+| Contact Depth Bias (texels) | `ContactBiasTexels` | 0.2 | Expert |
 | Contact Slices | `BitmaskSlices` | 2 | Expert |
-| Contact Steps | `BitmaskSteps` | 2 | Expert |
+| Contact Steps | `BitmaskSteps` | 6 | Expert |
 | Broad Steps | `BroadSteps` | 6 | Expert |
-| Contact Step Spacing | `BitmaskStepPower` | 1.1 | Expert |
-| Occlusion Thickness Scale | `BitmaskThickness` | 0.55 | Expert |
+| Contact Step Spacing | `BitmaskStepPower` | 1.2 | Expert |
+| Occlusion Thickness Scale | `BitmaskThickness` | 0.2 | Expert |
 
 ### Sky
 
 | Control | Identifier | Default | Level |
 |---|---|---|---|
 | Sky Light | `ProcessSkyColor` | 1 | Basic |
-| Sky Color Source | `SkyColorSource` | 2 | Basic |
+| Sky Color Source | `SkyColorSource` | 0 | Basic |
 | Custom Sky Color | `SkyCustomColor` | 0.95, 0.64, 0.07 | Basic |
 | Blend: Custom Amount | `SkyBlend` | 0.13 | Basic |
-| Sky Tint Saturation | `SkySaturation` | 0.38 | Basic |
+| Sky Tint Saturation | `SkySaturation` | 0.54 | Basic |
 | Sky Light Strength | `SkyColorInfluence` | 0.02 | Basic |
 | Sky Occlusion Contrast | `SkyOcclusionContrast` | 2.19 | Advanced |
 | Directional Sky Map | `SkyMapOn` | 1 | Advanced |
@@ -597,7 +597,7 @@ Defaults below are fresh-install values. Layer attenuation is compute-only. The 
 | GI Distance Fade Width | `GIDistanceFadeWidth` | 0.5 | Basic |
 | Max Occlusion Distance (linear depth) | `OcclusionDistanceCutoff` | 1.5 | Basic |
 | Occlusion Distance Fade Width | `OcclusionDistanceFadeWidth` | 0.5 | Basic |
-| Cascade Level Energy Transfer | `MergeEnergyCarry` | 1.2 | Basic |
+| Cascade Level Energy Transfer | `MergeEnergyCarry` | 1.3 | Basic |
 | Fade With Receiver Distance | `ProximityCameraDistanceInfluence` | 0 | Expert |
 | Hit Distance Falloff | `HitDistanceFalloff` | 0.0 | Expert |
 
@@ -615,43 +615,43 @@ Defaults below are fresh-install values. Layer attenuation is compute-only. The 
 
 | Control | Identifier | Default | Level |
 |---|---|---|---|
-| Emitter Threshold | `EmitterThreshold` | 0.48 | Basic |
-| Surface Bounce Threshold | `SurfaceBounceThreshold` | 0.145 | Basic |
-| Pre-Filter Gamma | `PreFilterGamma` | 1.165 | Expert |
-| Pickup Blur (texels) | `PickupBlurTexels` | 0.65 | Expert |
+| Emitter Threshold | `EmitterThreshold` | 0.4 | Basic |
+| Surface Bounce Threshold | `SurfaceBounceThreshold` | 0.1 | Basic |
+| Pre-Filter Gamma | `PreFilterGamma` | 1.0 | Expert |
+| Pickup Blur (texels) | `PickupBlurTexels` | 0.8 | Expert |
 | Emitter Sensitivity (transition sharpness) | `EmitterSensitivity` | 0.6 | Expert |
-| Emitter Boost | `EmitterBoost` | 1.35 | Expert |
-| Pickup Brightness Cap (fireflies) | `MaxSampleLuminance` | 0.1 | Expert |
-| Relit Pickup Bias (geometry + lights + bounce) | `RelitBias` | 0.15 | Expert |
-| Relit Reflectance | `RelitReflectance` | 0.2 | Expert |
-| Relit Albedo Detail | `RelitDetail` | 0.5 | Expert |
-| Relit Detail Radius (cascade texels) | `RelitDetailRadius` | 9.0 | Expert |
-| Relit Highlight Keep | `RelitKeepBright` | 0.6 | Expert |
+| Emitter Boost | `EmitterBoost` | 1.5 | Expert |
+| Pickup Brightness Cap (fireflies) | `MaxSampleLuminance` | 0.15 | Expert |
+| Relit Pickup Bias (geometry + lights + bounce) | `RelitBias` | 0.1 | Expert |
+| Relit Reflectance | `RelitReflectance` | 0.15 | Expert |
+| Relit Albedo Detail | `RelitDetail` | 0.3 | Expert |
+| Relit Detail Radius (cascade texels) | `RelitDetailRadius` | 6.0 | Expert |
+| Relit Highlight Keep | `RelitKeepBright` | 0.3 | Expert |
 
 ### Denoiser
 
 | Control | Identifier | Default | Level |
 |---|---|---|---|
 | Temporal Accumulation | `TemporalOn` | 1 | Advanced |
-| Occlusion Frames Accumulated | `OcclusionTemporalFrames` | 16.0 | Advanced |
-| Occlusion Blur | `OcclusionBlur` | 1.4 | Advanced |
-| Occlusion Depth Sharpness | `OcclusionDepthSharpness` | 0.45 | Expert |
-| Frames Accumulated | `TemporalFrames` | 16.0 | Advanced |
-| Light Change Guard | `TemporalLightGuard` | 0.75 | Expert |
-| Depth Change Guard | `TemporalDepthGuard` | 0.65 | Expert |
-| Motion Mismatch Rejection | `MotionRejection` | 6 | Expert |
+| Occlusion Frames Accumulated | `OcclusionTemporalFrames` | 5.0 | Advanced |
+| Occlusion Blur | `OcclusionBlur` | 1.25 | Advanced |
+| Occlusion Depth Sharpness | `OcclusionDepthSharpness` | 0.3 | Expert |
+| Frames Accumulated | `TemporalFrames` | 12.0 | Advanced |
+| Light Change Guard | `TemporalLightGuard` | 0.6 | Expert |
+| Depth Change Guard | `TemporalDepthGuard` | 0.45 | Expert |
+| Motion Mismatch Rejection | `MotionRejection` | 120.0 | Expert |
 | Ray Jitter Accumulation | `TemporalJitter` | 0.3 | Expert |
 | Far Cascades: Accumulate From Cascade | `FarAccumStart` | 2 | Expert |
-| Far Cascades: Accumulation Growth | `FarAccumGrowth` | 1.3 | Expert |
+| Far Cascades: Accumulation Growth | `FarAccumGrowth` | 1.0 | Expert |
 | Far Cascades: Jitter | `FarJitter` | 0.25 | Expert |
-| Denoise Iterations | `DenoiseIterations` | 5 | Advanced |
+| Denoise Iterations | `DenoiseIterations` | 2 | Advanced |
 | Denoise Blur Strength | `DenoiseBlurStrength` | 4.0 | Advanced |
-| Denoise Tap Spacing (texels) | `DenoiseStep` | 0.9 | Expert |
-| Variance Guided Denoise | `DenoiseVarianceGuide` | 0.95 | Expert |
+| Denoise Tap Spacing (texels) | `DenoiseStep` | 1.0 | Expert |
+| Variance Guided Denoise | `DenoiseVarianceGuide` | 0.75 | Expert |
 | Denoise Distance Shrink | `DenoiseDepthScale` | 0.0 | Expert |
 | Denoise Edge Test | `DenoiseDepthMode` | 1 | Expert |
-| Denoise Edge Sharpness | `DenoiseDepthSharpness` | 1.75 | Expert |
-| Denoise Normal Power | `DenoiseNormalPower` | 0.5 | Expert |
+| Denoise Edge Sharpness | `DenoiseDepthSharpness` | 1.0 | Expert |
+| Denoise Normal Power | `DenoiseNormalPower` | 5.0 | Expert |
 
 ### Edge Anti-Aliasing
 
@@ -665,12 +665,12 @@ Defaults below are fresh-install values. Layer attenuation is compute-only. The 
 | Control | Identifier | Default | Level |
 |---|---|---|---|
 | Rays Per Cell (quality) | `RaysPerCell` | 2 | Advanced |
-| Ray Steps: Cascades 1-2 (near) | `StepsNear` | 6 | Advanced |
+| Ray Steps: Cascades 1-2 (near) | `StepsNear` | 8 | Advanced |
 | Ray Steps: Cascades 3+ (far) | `StepsFar` | 10 | Advanced |
-| Cascade Reach (screen diagonals) | `CascadeReach` | 0.4 | Advanced |
+| Cascade Reach (screen diagonals) | `CascadeReach` | 0.45 | Advanced |
 | Adaptive Ray Count | `AdaptiveRays` | 2 | Advanced |
 | Reach Applies From Cascade | `ReachStartCascade` | 2 | Expert |
-| Cascade Cross-Fade | `CascadeOverlap` | 0.3 | Expert |
+| Cascade Cross-Fade | `CascadeOverlap` | 0.25 | Expert |
 | Ray Start Jitter (draw distance vs noise) | `StartJitterAmount` | 0.4 | Expert |
 | Radiance Cone Blur | `ConeFootprint` | 0.835 | Expert |
 | Max Cone Blur Mip | `MaxConeMip` | 5.0 | Expert |
@@ -679,25 +679,25 @@ Defaults below are fresh-install values. Layer attenuation is compute-only. The 
 
 | Control | Identifier | Default | Level |
 |---|---|---|---|
-| Gather Smoothing (quality) | `GatherSmoothing` | 1.0 | Expert |
+| Gather Smoothing (quality) | `GatherSmoothing` | 0.8 | Expert |
 | Bilinear Direction Merge (quality) | `BilinearDirectionMerge` | 1 | Expert |
-| Probe Edge Sharpness | `ProbeDepthSharpness` | 10.0 | Expert |
-| Probe Edge Weighting | `ProbeWeightMode` | 0 | Expert |
-| Probe Normal Agreement Power | `ProbeNormalPower` | 5.325 | Expert |
-| Merge Sharpness Falloff | `MergeSharpnessFalloff` | 0.075 | Expert |
-| Merge Horizon Cutoff | `MergeHorizon` | 0.07 | Expert |
+| Probe Edge Sharpness | `ProbeDepthSharpness` | 18.0 | Expert |
+| Probe Edge Weighting | `ProbeWeightMode` | 1 | Expert |
+| Probe Normal Agreement Power | `ProbeNormalPower` | 10.0 | Expert |
+| Merge Sharpness Falloff | `MergeSharpnessFalloff` | 1.0 | Expert |
+| Merge Horizon Cutoff | `MergeHorizon` | 0.0 | Expert |
 | Energy Carry From Cascade | `EnergyCarryStart` | 2 | Expert |
-| Merge Visibility Check | `MergeVisibility` | 1.0 | Expert |
-| Merge Visibility Tolerance | `MergeVisibilityTolerance` | 0.03 | Expert |
+| Merge Visibility Check | `MergeVisibility` | 0.4 | Expert |
+| Merge Visibility Tolerance | `MergeVisibilityTolerance` | 0.14 | Expert |
 
 ### Depth Separation
 
 | Control | Identifier | Default | Level |
 |---|---|---|---|
-| Depth Separation Limit | `DepthSeparationLimit` | 0.83 | Expert |
+| Depth Separation Limit | `DepthSeparationLimit` | 3.0 | Expert |
 | Depth Separation Softness | `DepthSeparationSoftness` | 0.725 | Expert |
 | Foreground-to-Background Block | `ForegroundBleedBlock` | 0.885 | Expert |
-| Far Cascade Separation Relax | `DepthSeparationFarRelax` | 0.15 | Expert |
+| Far Cascade Separation Relax | `DepthSeparationFarRelax` | 0.6 | Expert |
 | Relative Depth Tolerances (long draw distance) | `DepthTolScaling` | 0.05 | Expert |
 | Tolerance Reference Depth | `DepthTolReference` | 0.035 | Expert |
 
@@ -706,18 +706,18 @@ Defaults below are fresh-install values. Layer attenuation is compute-only. The 
 | Control | Identifier | Default | Level |
 |---|---|---|---|
 | Thickness Search Range | `SilhouetteSearchSteps` | 6 | Expert |
-| Thickness Silhouette Gap | `SilhouetteDepthGap` | 0.1 | Expert |
-| GI Object Thickness Scale | `ThinObjectScale` | 1.29 | Expert |
+| Thickness Silhouette Gap | `SilhouetteDepthGap` | 0.075 | Expert |
+| GI Object Thickness Scale | `ThinObjectScale` | 1.0 | Expert |
 | Object Thickness Cap | `ObjectThickness` | 0.01 | Expert |
-| Hit Front Tolerance | `HitFrontTolerance` | 0.15 | Expert |
-| Max Hit Thickness (fraction of depth) | `HitThicknessCap` | 0.35 | Expert |
+| Hit Front Tolerance | `HitFrontTolerance` | 0.1 | Expert |
+| Max Hit Thickness (fraction of depth) | `HitThicknessCap` | 0.15 | Expert |
 | Facing Check Intensity | `FacingCheckIntensity` | 1.0 | Expert |
 | Facing Check Steepness | `FacingCheckSlope` | 0.87 | Expert |
-| Facing Check Bias | `FacingCheckBias` | 0.6 | Expert |
+| Facing Check Bias | `FacingCheckBias` | 0.225 | Expert |
 | Ray Depth Model | `RayDepthModel` | 1 | Expert |
-| Perspective Ray Lift (texels) | `PerspectiveLift` | 0.8 | Expert |
+| Perspective Ray Lift (texels) | `PerspectiveLift` | 0.4 | Expert |
 | Ray Depth Slope (per screen height) | `RayDepthSlope` | 1.15 | Expert |
-| Ray Depth Drift Limit | `RayDepthDriftLimit` | 0.08 | Expert |
+| Ray Depth Drift Limit | `RayDepthDriftLimit` | 0.3 | Expert |
 
 ### Geometry Reconstruction
 
@@ -725,14 +725,14 @@ Defaults below are fresh-install values. Layer attenuation is compute-only. The 
 |---|---|---|---|
 | Silhouette Angle (degrees) | `SilhouetteAngle` | 7.0 | Expert |
 | Smoothed Normals | `SmoothNormals` | 1 | Expert |
-| Normal Smoothing Radius (texels) | `NormalSmoothTexels` | 1.0 | Expert |
-| Normal Smoothing Edge Stop | `NormalSmoothEdgeStop` | 0.0 | Expert |
+| Normal Smoothing Radius (texels) | `NormalSmoothTexels` | 1.4 | Expert |
+| Normal Smoothing Edge Stop | `NormalSmoothEdgeStop` | 0.17 | Expert |
 
 ### GI Upsample
 
 | Control | Identifier | Default | Level |
 |---|---|---|---|
-| GI Upsample | `UpsampleMode` | 2 | Expert |
+| GI Upsample | `UpsampleMode` | 1 | Expert |
 | Upsample Edge Sharpness | `UpsampleDepthSharpness` | 2.75 | Expert |
 | Upsample Normal Power | `UpsampleNormalPower` | 1.055 | Expert |
 
@@ -743,7 +743,7 @@ Defaults below are fresh-install values. Layer attenuation is compute-only. The 
 | Debug View | `DebugView` | 0 | Basic |
 | Debug Gain | `DebugGain` | 6.0 | Basic |
 | Show Single Cascade | `CascadeDebugLevel` | 0 | Basic |
-| Cascade Debug Shows | `CascadeDebugMode` | 0 | Basic |
+| Cascade Debug Shows | `CascadeDebugMode` | 1 | Basic |
 
 ### Debug: Normals & Canvas
 

@@ -773,9 +773,9 @@ Texture2D<float4> CRCGIV40_C3 : register(TREG_CRCGIV40_C3);
 
 // Probe tables: what every texel of a probe needs that depends only on the probe, computed once per probe (one texel per probe).
 // G: xy = where the probe sits (uv), z = its depth, w = history validity of the probe (0 = new area, 1 = settled).
-// W: weights of the 4 bilinear parent probes for the merge (probe weight x segment visibility x bilinear weight).
+// W: weights of the 4 bilinear parent probes for the merge (probe weight x bilinear weight; the merge divides by these).
 // H: weights of the 4 history probes of the far-cascade accumulation, already normalised.
-// R: xy = first history probe index, z = history trust, w = unused.
+// R: xy = first history probe index, z = history trust, w = the 4 parent segment visibilities, packed (0 = all clear).
 #define CRCGI_DEFINE_PROBE_TABLE(L, TW, TH) \
     Texture2D<float4> CRCGIV40_PT##L##G : register(TREG_CRCGIV40_PT##L##G); \
     Texture2D<float4> CRCGIV40_PT##L##W : register(TREG_CRCGIV40_PT##L##W); \
@@ -3142,6 +3142,28 @@ float SegmentVisibility(float2 uvA, float zA, float2 uvB, float zB)
     return 1.0 - MergeVisibility * occ;
 }
 
+// The 4 segment visibilities of a probe's parents travel in the probe table as one number (table R, w): each as the blocked share
+// 1 - visibility in 6 bits (0..63), the four side by side in 24 bits, which a float holds exactly. 0 = all four clear, which is also what
+// a probe without a merge (top cascade, off-surface) stores; 63 decodes to exactly 0, so a fully hidden parent adds nothing.
+float PackParentVisibility(float4 vis)
+{
+    float4 q = round(saturate(1.0 - vis) * 63.0);
+    return q.x + 64.0 * q.y + 4096.0 * q.z + 262144.0 * q.w;
+}
+
+float4 UnpackParentVisibility(float packed)
+{
+    float4 q;
+    float t = packed;
+    q.x = t - 64.0 * floor(t / 64.0);
+    t = floor(t / 64.0);
+    q.y = t - 64.0 * floor(t / 64.0);
+    t = floor(t / 64.0);
+    q.z = t - 64.0 * floor(t / 64.0);
+    q.w = floor(t / 64.0);
+    return saturate(1.0 - q / 63.0) * step(q, float4(62.5, 62.5, 62.5, 62.5));
+}
+
 // The 4 parent probes of a child probe: index of the first one and the bilinear position between them.
 void ParentGrid(int level, int2 probe, out int2 i0, out float2 f, out int2 maxProbe)
 {
@@ -3152,14 +3174,16 @@ void ParentGrid(int level, int2 probe, out int2 i0, out float2 f, out int2 maxPr
     f = gp - float2(i0);
 }
 
-// The merge of one texel. The parent weights (probe weight x segment visibility x bilinear weight) come from the probe table; the
-// parents' frames are rebuilt from their normals.
+// The merge of one texel. The parent weights (probe weight x bilinear weight) and the parents' segment visibilities come from the probe
+// table; the parents' frames are rebuilt from their normals. A parent adds its light x weight x visibility, and the sum is divided by the
+// weights alone: a hidden parent takes its share of the light away instead of handing it to the visible ones (no leak around corners).
 
 #if CRCGI_SHARE_PROBE_DATA
 struct MergeFrame
 {
     int2 index;
     float weight;
+    float visibility;
     float3 normal;
     float3 tangent;
     float3 bitangent;
@@ -3178,12 +3202,14 @@ void PrepareProbe(int level, int2 probe, uint slot)
     float2 offset;
     ParentGrid(level, probe, base, offset, maxProbe);
     float4 weights = FetchPTW(level, probe);
+    float4 visibilities = UnpackParentVisibility(FetchPTR(level, probe).w);
     [loop]
     for (int i = 0; i < 4; ++i)
     {
         MergeFrame frame;
         frame.index = clamp(base + int2(i & 1, i >> 1), int2(0, 0), maxProbe);
         frame.weight = weights[i];
+        frame.visibility = visibilities[i];
         frame.normal = OctDecode(tex2Dlod(sGeoN, float4(FetchPTG(level + 1, frame.index).xy, 0, 0)).xy);
         BuildFrame(frame.normal, frame.tangent, frame.bitangent);
         SharedParent[slot * 4 + i] = frame;
@@ -3213,6 +3239,7 @@ void PrepareProbeTile(int level, uint2 texel, uint2 lane)
     float3 pB[4]; \
     float3 pN[4]; \
     float pW[4]; \
+    float pV[4]; \
     [loop] \
     for (int j = 0; j < 4; ++j) \
     { \
@@ -3222,6 +3249,7 @@ void PrepareProbeTile(int level, uint2 texel, uint2 lane)
         pB[j] = frame.bitangent; \
         pN[j] = frame.normal; \
         pW[j] = frame.weight; \
+        pV[j] = frame.visibility; \
     }
 #else
 #define CRCGI_PARENT_FRAMES \
@@ -3230,6 +3258,8 @@ void PrepareProbeTile(int level, uint2 texel, uint2 lane)
     ParentGrid(level, p.probe, i0, f, maxProbe); \
     float4 wv = FetchPTW(level, p.probe); \
     float pW[4] = { wv.x, wv.y, wv.z, wv.w }; \
+    float4 vv = UnpackParentVisibility(FetchPTR(level, p.probe).w); \
+    float pV[4] = { vv.x, vv.y, vv.z, vv.w }; \
     int2 pIdx[4]; \
     float3 pT[4]; \
     float3 pB[4]; \
@@ -3271,7 +3301,7 @@ float4 NAME(int level, ProbeInfo p) \
                 float2 fc = clamp(DiskToSquare(lp.xy) * float(Np), float2(0.5, 0.5), float2(float(Np) - 0.5, float(Np) - 0.5)); \
                 float2 cc = BilinearDirectionMerge ? fc : (floor(fc) + 0.5); \
                 float4 uvq = float4((float2(pIdx[j2] * Np) + cc) / CascadeAtlasSize(level + 1), 0, 0); \
-                sumV += tex2Dlod(PARENT_SAMPLER, uvq) * pW[j2]; \
+                sumV += tex2Dlod(PARENT_SAMPLER, uvq) * (pW[j2] * pV[j2]); \
                 sumW += pW[j2]; \
             } \
         } \
@@ -3299,7 +3329,7 @@ CRCGI_DEFINE_MERGE(MergeParent_4, sC5)
 // Pass: probe tables (one per cascade level, one pixel per probe). Everything a cascade texel needs that depends only on its probe:
 // where the probe sits (ProbeGeometry: off thin features and the sky, the median depth for the coarse cascades, moved by the Far
 // Cascades jitter), its history
-// validity, the 4 parent weights of the merge and the 4 history weights of the far-cascade accumulation. Every texel of the probe
+// validity, the 4 parent weights and 4 parent visibilities of the merge and the 4 history weights of the far-cascade accumulation. Every texel of the probe
 // (4 to 4096 of them) reads it instead of computing it for itself.
 // ----------------------------------------------------------------------------
 
@@ -3345,6 +3375,7 @@ void ProbeTableCore(int level, float2 pos, out float4 oG, out float4 oW, out flo
         float2 th = TanHalf();
         float foot = TexelSizeT(d, th) * float(Np);
         float w[4];
+        float vis[4];
         [unroll]
         for (int j = 0; j < 4; j++)
         {
@@ -3354,9 +3385,13 @@ void ProbeTableCore(int level, float2 pos, out float4 oG, out float4 oW, out flo
             float4 gP;
             float2 puvP;
             ProbeGeometry(level + 1, idx, gP, puvP);
-            w[j] = bw.x * bw.y * (ProbeWeight(n, d, puv, gP, puvP, K, foot, th) * SegmentVisibility(puv, d, puvP, gP.z) + 1e-5);
+            // The base weight (bilinear x probe weight) is what the merge divides by; the segment visibility only scales what the
+            // parent adds, so it travels apart from it (R.w).
+            w[j] = bw.x * bw.y * (ProbeWeight(n, d, puv, gP, puvP, K, foot, th) + 1e-5);
+            vis[j] = SegmentVisibility(puv, d, puvP, gP.z);
         }
         oW = float4(w[0], w[1], w[2], w[3]);
+        oR.w = PackParentVisibility(float4(vis[0], vis[1], vis[2], vis[3]));
     }
 
     // History of the accumulated cascades: the 4 probes around the position the picture moved from, each counted only if it sat on
@@ -3405,7 +3440,7 @@ void ProbeTableCore(int level, float2 pos, out float4 oG, out float4 oW, out flo
         oH = (wsS > 0.05) ? wS / wsS : float4(wj[0], wj[1], wj[2], wj[3]) / max(ws, 1.0e-6);
         // An uncertain motion match halves the trust at most: the history is already limited to probes on the same surface, and
         // dropping it with every movement left the far cascades without accumulation exactly when the picture moves.
-        oR = float4(float2(i0), valid * lerp(0.5, 1.0, exp(-max(fl.z - 0.01, 0.0) * MotionRejection)), 0.0);
+        oR = float4(float2(i0), valid * lerp(0.5, 1.0, exp(-max(fl.z - 0.01, 0.0) * MotionRejection)), oR.w);
     }
 }
 

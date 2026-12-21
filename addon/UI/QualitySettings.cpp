@@ -26,12 +26,12 @@ namespace crcgi
 			    { "BitmaskSlices", 2.0f }, { "BitmaskSteps", 4.0f }, { "BroadSteps", 3.0f }, { "AdaptiveRays", 2.0f }, { "TemporalFrames", 16.0f },
 			    { "OcclusionTemporalFrames", 16.0f } } },
 			{ "Visual to Performance",
-			  "Default budget with the default resolutions, ray budget and denoise, a 2-step contact "
+			  "Default budget with the default resolutions, ray budget and denoise, a 6-step contact "
 			  "bitmask with a 6-step broad stage, GI Checkerboarding on.",
 			  4, 2, 2, true,
-			  { { "RaysPerCell", 2.0f }, { "StepsNear", 6.0f }, { "StepsFar", 10.0f }, { "DenoiseIterations", 5.0f },
-			    { "BitmaskSlices", 2.0f }, { "BitmaskSteps", 2.0f }, { "BroadSteps", 6.0f }, { "AdaptiveRays", 2.0f }, { "TemporalFrames", 16.0f },
-			    { "OcclusionTemporalFrames", 16.0f } } },
+			  { { "RaysPerCell", 2.0f }, { "StepsNear", 8.0f }, { "StepsFar", 10.0f }, { "DenoiseIterations", 2.0f },
+			    { "BitmaskSlices", 2.0f }, { "BitmaskSteps", 6.0f }, { "BroadSteps", 6.0f }, { "AdaptiveRays", 2.0f }, { "TemporalFrames", 12.0f },
+			    { "OcclusionTemporalFrames", 5.0f } } },
 			{ "High End",
 			  "Much heavier, for high-end GPUs: half-resolution GI, full-resolution Occlusion and multibounce map, more rays and steps, every "
 			  "far probe traced every frame (GI Checkerboarding off).",

@@ -116,7 +116,7 @@ uniform float AutoFOVResponse <
 #if !CRCGI_ADVANCED_SETTINGS && !CRCGI_EXPERT_MODE
     hidden = true;
 #endif
-> = 0.7;
+> = 0.8;
 
 uniform float AutoFOVStrictness <
     ui_category = "Setup"; ui_category_closed = false;
@@ -140,7 +140,7 @@ uniform float Intensity <
     ui_type = "slider"; ui_min = 0.0; ui_max = 8.0;
     ui_label = "GI Intensity";
     ui_tooltip = "Master level of the GI that is added to the image. At 0 no indirect light is added.\nOcclusion can still run. Raise it to add bounce light. Debug views can force GI passes.\nDebug View > GI Only shows the light by itself (it ignores this slider and uses Debug Gain),\nso you can judge the light before you add it.\nEvery other slider shapes the light, this one scales the result: set it last.";
-> = 1.7;
+> = 1.2;
 
 uniform float FogDimsLighting <
     ui_category = "Setup"; ui_category_closed = false;
@@ -157,7 +157,7 @@ uniform float DarkSurfacesBlock <
     ui_type = "slider"; ui_min = 0.0; ui_max = 3.0; ui_step = 0.01;
     ui_label = "Dark Surface Light Absorption";
     ui_tooltip = "How much light dark surfaces soak up instead of passing on: the darker a surface, the\nthicker its hit band, so rays that pass behind a dark object (armour, rock faces, shadowed\nbark) are blocked by it instead of picking up the bright light behind it. Dark objects then\ndarken their surroundings. 0 = off, higher = stronger.\nWhat counts as dark is set by Surface Bounce Threshold. The thicker band is still limited by\nMax Hit Thickness.";
-> = 0.5;
+> = 0.1;
 
 uniform float GITemperature <
     ui_category = "Setup"; ui_category_closed = false;
@@ -512,7 +512,7 @@ uniform float MultibounceAmount <
     ui_type = "slider"; ui_min = 0.0; ui_max = 2.0; ui_step = 0.01;
     ui_label = "Multibounce Strength";
     ui_tooltip = "How much of last frame's GI a hit surface passes on (times its reflectance). 0 = no\nmultibounce. 1 = physical for the GI you see (it includes GI Intensity, so raising the\nintensity raises the bounce too). Above 1 rooms and caves glow. It always settles: the loop\nis held below 0.9 per bounce.\nIt is scaled down by Relit Pickup Bias, because the relit pickup already passes bounce on.";
-> = 1.1;
+> = 1.0;
 
 uniform float MultibounceAlbedo <
     ui_category = "Multibounce"; ui_category_closed = true;
@@ -522,7 +522,7 @@ uniform float MultibounceAlbedo <
 #if !CRCGI_ADVANCED_SETTINGS && !CRCGI_EXPERT_MODE
     hidden = true;
 #endif
-> = 0.35;
+> = 0.3;
 
 uniform int MultibounceFromCascade <
     ui_category = "Multibounce"; ui_category_closed = true;
@@ -542,7 +542,7 @@ uniform float MultibounceSpread <
 #if !CRCGI_EXPERT_MODE
     hidden = true;
 #endif
-> = 0.9;
+> = 0.8;
 
 uniform float MultibounceSurfaceMatch <
     ui_category = "Multibounce"; ui_category_closed = true;
@@ -552,7 +552,7 @@ uniform float MultibounceSurfaceMatch <
 #if !CRCGI_EXPERT_MODE
     hidden = true;
 #endif
-> = 0.6;
+> = 0.5;
 
 // ============================================================================
 // SECTION: Bounce Shaping
@@ -602,7 +602,7 @@ uniform float SaturationBoost <
 #if !CRCGI_ADVANCED_SETTINGS && !CRCGI_EXPERT_MODE
     hidden = true;
 #endif
-> = 1.2;
+> = 0.6;
 
 uniform float BlueFilter <
     ui_category = "Colors & Temperature (ADV)"; ui_category_closed = true;
@@ -612,7 +612,7 @@ uniform float BlueFilter <
 #if !CRCGI_ADVANCED_SETTINGS && !CRCGI_EXPERT_MODE
     hidden = true;
 #endif
-> = 0.2;
+> = 0.0;
 
 uniform float BlueFilterHue <
     ui_category = "Colors & Temperature (ADV)"; ui_category_closed = true;
@@ -642,7 +642,7 @@ uniform float RedFilter <
 #if !CRCGI_ADVANCED_SETTINGS && !CRCGI_EXPERT_MODE
     hidden = true;
 #endif
-> = 0.2;
+> = 0.0;
 
 uniform float RedFilterHue <
     ui_category = "Colors & Temperature (ADV)"; ui_category_closed = true;
@@ -672,7 +672,7 @@ uniform float GreenFilter <
 #if !CRCGI_ADVANCED_SETTINGS && !CRCGI_EXPERT_MODE
     hidden = true;
 #endif
-> = 0.2;
+> = 0.0;
 
 uniform float GreenFilterHue <
     ui_category = "Colors & Temperature (ADV)"; ui_category_closed = true;
@@ -718,21 +718,21 @@ uniform float OcclusionAmount <
     ui_type = "slider"; ui_min = -1.0; ui_max = 2.0; ui_step = 0.01;
     ui_label = "Occlusion Amount";
     ui_tooltip = "How much darker places that are more enclosed than their surroundings get (crevices, joints,\ncorners, the foot of an object, the ground under an overhang). Higher = darker; above 1 the\ndarkening keeps deepening (2 = twice the contrast of 1). 0 = off and every occlusion pass is\nskipped (it costs nothing). Below 0 the opposite: those places get more bounce light, as if\nthe walls around them filled them with light (-1 strongest).\nLook at Debug View > Occlusion.";
-> = 1.65;
+> = 1.0;
 
 uniform float OcclusionPenumbra <
     ui_category = "Occlusion"; ui_category_closed = true;
     ui_type = "slider"; ui_min = 0.0; ui_max = 2.0; ui_step = 0.01;
     ui_label = "Occlusion Penumbra";
     ui_tooltip = "Spreads the outer blur taps with blocker distance. Inner taps stay close for contact detail.\nSet to 0 for a fixed radius.";
-> = 1.0;
+> = 0.5;
 
 uniform float SkyOcclusionTolerance <
     ui_category = "Occlusion"; ui_category_closed = true;
     ui_type = "slider"; ui_min = 0.0; ui_max = 0.9; ui_step = 0.01;
     ui_label = "Sky Occlusion Tolerance";
     ui_tooltip = "Overhangs, arches, eaves and ladders above a place (what the broad stage finds on the side\nof each slice that points up) shade it from the sky, on top of the contact occlusion. This\nis how much of the sky above may be blocked before that starts: 0 = any overhang shades,\nhigher = only deep cover does. It follows Occlusion Amount and the Sky Occlusion Contrast\ncurve, and needs Broad Range above 0.";
-> = 0.3;
+> = 0.1;
 
 uniform float ContactRadiusTexels <
     ui_category = "Occlusion"; ui_category_closed = true;
@@ -742,7 +742,7 @@ uniform float ContactRadiusTexels <
 #if !CRCGI_ADVANCED_SETTINGS && !CRCGI_EXPERT_MODE
     hidden = true;
 #endif
-> = 10.0;
+> = 4.75;
 
 uniform float BroadRangeTexels <
     ui_category = "Occlusion"; ui_category_closed = true;
@@ -762,7 +762,7 @@ uniform float BroadStrength <
 #if !CRCGI_ADVANCED_SETTINGS && !CRCGI_EXPERT_MODE
     hidden = true;
 #endif
-> = 1.25;
+> = 1.15;
 
 uniform float OcclusionSurroundTexels <
     ui_category = "Occlusion"; ui_category_closed = true;
@@ -772,7 +772,7 @@ uniform float OcclusionSurroundTexels <
 #if !CRCGI_ADVANCED_SETTINGS && !CRCGI_EXPERT_MODE
     hidden = true;
 #endif
-> = 7.45;
+> = 5.0;
 
 uniform float ContactBiasTexels <
     ui_category = "Occlusion"; ui_category_closed = true;
@@ -782,7 +782,7 @@ uniform float ContactBiasTexels <
 #if !CRCGI_EXPERT_MODE
     hidden = true;
 #endif
-> = 1.0;
+> = 0.2;
 
 uniform int BitmaskSlices <
     ui_category = "Occlusion"; ui_category_closed = true;
@@ -802,7 +802,7 @@ uniform int BitmaskSteps <
 #if !CRCGI_EXPERT_MODE
     hidden = true;
 #endif
-> = 2;
+> = 6;
 
 uniform int BroadSteps <
     ui_category = "Occlusion"; ui_category_closed = true;
@@ -822,7 +822,7 @@ uniform float BitmaskStepPower <
 #if !CRCGI_EXPERT_MODE
     hidden = true;
 #endif
-> = 1.05;
+> = 1.2;
 
 uniform float BitmaskThickness <
     ui_category = "Occlusion"; ui_category_closed = true;
@@ -832,7 +832,7 @@ uniform float BitmaskThickness <
 #if !CRCGI_EXPERT_MODE
     hidden = true;
 #endif
-> = 0.5;
+> = 0.2;
 
 // ============================================================================
 // SECTION: Sky
@@ -851,7 +851,7 @@ uniform int SkyColorSource <
     ui_items = "Scene Sky (sampled)\0Custom Color\0Blend Scene Sky + Custom\0";
     ui_label = "Sky Color Source";
     ui_tooltip = "Where the sky tint comes from. Scene Sky: the average hue of the sky pixels found at 6\npoints near the top of the screen. Custom Color: Custom Sky Color. Blend: a mix set by\nBlend: Custom Amount. With no sky on screen the custom colour is used.";
-> = 2;
+> = 0;
 
 uniform float3 SkyCustomColor <
     ui_category = "Sky"; ui_category_closed = true;
@@ -872,7 +872,7 @@ uniform float SkySaturation <
     ui_type = "slider"; ui_min = 0.0; ui_max = 2.0;
     ui_label = "Sky Tint Saturation";
     ui_tooltip = "Saturation of the sky tint. 0 = plain white sky light whatever the source, 1 = the sampled\nor custom colour as it is, above 1 = exaggerated.";
-> = 0.38;
+> = 0.54;
 
 uniform float SkyColorInfluence <
     ui_category = "Sky"; ui_category_closed = true;
@@ -988,7 +988,7 @@ uniform float MergeEnergyCarry <
     ui_type = "slider"; ui_min = 0.5; ui_max = 1.6; ui_step = 0.005;
     ui_label = "Cascade Level Energy Transfer";
     ui_tooltip = "How much of the light a farther cascade hands down survives the merge. Each merge multiplies\nit by this, once per 4x step in distance, so it compounds from the far cascades toward the\nnear ones. 1 = unchanged. Above 1 makes up the energy far cascades lose (missed thin\ngeometry, interpolation, depth rejection). Below 1 favours near light. Only light is scaled,\nnever visibility.\nEnergy Carry From Cascade limits which merges it applies to.";
-> = 1.2;
+> = 1.3;
 
 uniform float ProximityCameraDistanceInfluence <
     ui_category = "Range & Falloff"; ui_category_closed = true;
@@ -1121,7 +1121,7 @@ uniform float EmitterBoost <
 #if !CRCGI_EXPERT_MODE
     hidden = true;
 #endif
-> = 1.45;
+> = 1.5;
 
 uniform float MaxSampleLuminance <
     ui_category = "Light Pickup"; ui_category_closed = true;
@@ -1131,7 +1131,7 @@ uniform float MaxSampleLuminance <
 #if !CRCGI_EXPERT_MODE
     hidden = true;
 #endif
-> = 0.11;
+> = 0.15;
 
 uniform float RelitBias <
     ui_category = "Light Pickup"; ui_category_closed = true;
@@ -1141,7 +1141,7 @@ uniform float RelitBias <
 #if !CRCGI_EXPERT_MODE
     hidden = true;
 #endif
-> = 0.15;
+> = 0.1;
 
 uniform float RelitReflectance <
     ui_category = "Light Pickup"; ui_category_closed = true;
@@ -1151,7 +1151,7 @@ uniform float RelitReflectance <
 #if !CRCGI_EXPERT_MODE
     hidden = true;
 #endif
-> = 0.2;
+> = 0.15;
 
 uniform float RelitDetail <
     ui_category = "Light Pickup"; ui_category_closed = true;
@@ -1161,7 +1161,7 @@ uniform float RelitDetail <
 #if !CRCGI_EXPERT_MODE
     hidden = true;
 #endif
-> = 0.5;
+> = 0.3;
 
 uniform float RelitDetailRadius <
     ui_category = "Light Pickup"; ui_category_closed = true;
@@ -1171,7 +1171,7 @@ uniform float RelitDetailRadius <
 #if !CRCGI_EXPERT_MODE
     hidden = true;
 #endif
-> = 9.0;
+> = 6.0;
 
 uniform float RelitKeepBright <
     ui_category = "Light Pickup"; ui_category_closed = true;
@@ -1181,7 +1181,7 @@ uniform float RelitKeepBright <
 #if !CRCGI_EXPERT_MODE
     hidden = true;
 #endif
-> = 0.6;
+> = 0.3;
 
 // ============================================================================
 // SECTION: Denoiser
@@ -1207,7 +1207,7 @@ uniform float OcclusionTemporalFrames <
 #if !CRCGI_ADVANCED_SETTINGS && !CRCGI_EXPERT_MODE
     hidden = true;
 #endif
-> = 16.0;
+> = 5.0;
 
 uniform float OcclusionBlur <
     ui_category = "Denoiser (ADV)"; ui_category_closed = true;
@@ -1217,7 +1217,7 @@ uniform float OcclusionBlur <
 #if !CRCGI_ADVANCED_SETTINGS && !CRCGI_EXPERT_MODE
     hidden = true;
 #endif
-> = 1.4;
+> = 1.25;
 
 uniform float OcclusionDepthSharpness <
     ui_category = "Denoiser (ADV)"; ui_category_closed = true;
@@ -1227,7 +1227,7 @@ uniform float OcclusionDepthSharpness <
 #if !CRCGI_EXPERT_MODE
     hidden = true;
 #endif
-> = 0.25;
+> = 0.3;
 
 uniform float TemporalFrames <
     ui_category = "Denoiser (ADV)"; ui_category_closed = true;
@@ -1238,7 +1238,7 @@ uniform float TemporalFrames <
 #if !CRCGI_ADVANCED_SETTINGS && !CRCGI_EXPERT_MODE
     hidden = true;
 #endif
-> = 16.0;
+> = 12.0;
 
 uniform float TemporalLightGuard <
     ui_category = "Denoiser (ADV)"; ui_category_closed = true;
@@ -1248,7 +1248,7 @@ uniform float TemporalLightGuard <
 #if !CRCGI_EXPERT_MODE
     hidden = true;
 #endif
-> = 0.75;
+> = 0.6;
 
 uniform float TemporalDepthGuard <
     ui_category = "Denoiser (ADV)"; ui_category_closed = true;
@@ -1258,7 +1258,7 @@ uniform float TemporalDepthGuard <
 #if !CRCGI_EXPERT_MODE
     hidden = true;
 #endif
-> = 0.65;
+> = 0.45;
 
 uniform float MotionRejection <
     ui_category = "Denoiser (ADV)"; ui_category_closed = true;
@@ -1268,7 +1268,7 @@ uniform float MotionRejection <
 #if !CRCGI_EXPERT_MODE
     hidden = true;
 #endif
-> = 6.0;
+> = 120.0;
 
 uniform float TemporalJitter <
     ui_category = "Denoiser (ADV)"; ui_category_closed = true;
@@ -1298,7 +1298,7 @@ uniform float FarAccumGrowth <
 #if !CRCGI_EXPERT_MODE
     hidden = true;
 #endif
-> = 1.3;
+> = 1.0;
 
 uniform float FarJitter <
     ui_category = "Denoiser (ADV)"; ui_category_closed = true;
@@ -1318,7 +1318,7 @@ uniform int DenoiseIterations <
 #if !CRCGI_ADVANCED_SETTINGS && !CRCGI_EXPERT_MODE
     hidden = true;
 #endif
-> = 5;
+> = 2;
 
 uniform float DenoiseBlurStrength <
     ui_category = "Denoiser (ADV)"; ui_category_closed = true;
@@ -1338,7 +1338,7 @@ uniform float DenoiseStep <
 #if !CRCGI_EXPERT_MODE
     hidden = true;
 #endif
-> = 0.9;
+> = 1.0;
 
 uniform float DenoiseVarianceGuide <
     ui_category = "Denoiser (ADV)"; ui_category_closed = true;
@@ -1348,7 +1348,7 @@ uniform float DenoiseVarianceGuide <
 #if !CRCGI_EXPERT_MODE
     hidden = true;
 #endif
-> = 0.95;
+> = 0.75;
 
 uniform float DenoiseDepthScale <
     ui_category = "Denoiser (ADV)"; ui_category_closed = true;
@@ -1379,7 +1379,7 @@ uniform float DenoiseDepthSharpness <
 #if !CRCGI_EXPERT_MODE
     hidden = true;
 #endif
-> = 1.75;
+> = 1.0;
 
 uniform float DenoiseNormalPower <
     ui_category = "Denoiser (ADV)"; ui_category_closed = true;
@@ -1389,7 +1389,7 @@ uniform float DenoiseNormalPower <
 #if !CRCGI_EXPERT_MODE
     hidden = true;
 #endif
-> = 0.5;
+> = 5.0;
 
 // ============================================================================
 // SECTION: Edge Anti-Aliasing
@@ -1438,7 +1438,7 @@ uniform int StepsNear <
 #if !CRCGI_ADVANCED_SETTINGS && !CRCGI_EXPERT_MODE
     hidden = true;
 #endif
-> = 6;
+> = 8;
 
 uniform int StepsFar <
     ui_category = "Radiance Cascades (ADV)"; ui_category_closed = true;
@@ -1458,7 +1458,7 @@ uniform float CascadeReach <
 #if !CRCGI_ADVANCED_SETTINGS && !CRCGI_EXPERT_MODE
     hidden = true;
 #endif
-> = 0.4;
+> = 0.45;
 
 uniform int AdaptiveRays <
     ui_category = "Radiance Cascades (ADV)"; ui_category_closed = true;
@@ -1489,7 +1489,7 @@ uniform float CascadeOverlap <
 #if !CRCGI_EXPERT_MODE
     hidden = true;
 #endif
-> = 0.3;
+> = 0.25;
 
 uniform float StartJitterAmount <
     ui_category = "Radiance Cascades (ADV)"; ui_category_closed = true;
@@ -1534,7 +1534,7 @@ uniform float GatherSmoothing <
 #if !CRCGI_EXPERT_MODE
     hidden = true;
 #endif
-> = 1.0;
+> = 0.8;
 
 uniform bool BilinearDirectionMerge <
     ui_category = "Merge & Gather (EXPERT)"; ui_category_closed = true;
@@ -1553,7 +1553,7 @@ uniform float ProbeDepthSharpness <
 #if !CRCGI_EXPERT_MODE
     hidden = true;
 #endif
-> = 10.0;
+> = 18.0;
 
 uniform int ProbeWeightMode <
     ui_category = "Merge & Gather (EXPERT)"; ui_category_closed = true;
@@ -1564,7 +1564,7 @@ uniform int ProbeWeightMode <
 #if !CRCGI_EXPERT_MODE
     hidden = true;
 #endif
-> = 0;
+> = 1;
 
 uniform float ProbeNormalPower <
     ui_category = "Merge & Gather (EXPERT)"; ui_category_closed = true;
@@ -1574,7 +1574,7 @@ uniform float ProbeNormalPower <
 #if !CRCGI_EXPERT_MODE
     hidden = true;
 #endif
-> = 5.325;
+> = 10.0;
 
 uniform float MergeSharpnessFalloff <
     ui_category = "Merge & Gather (EXPERT)"; ui_category_closed = true;
@@ -1584,7 +1584,7 @@ uniform float MergeSharpnessFalloff <
 #if !CRCGI_EXPERT_MODE
     hidden = true;
 #endif
-> = 0.075;
+> = 1.0;
 
 uniform float MergeHorizon <
     ui_category = "Merge & Gather (EXPERT)"; ui_category_closed = true;
@@ -1594,7 +1594,7 @@ uniform float MergeHorizon <
 #if !CRCGI_EXPERT_MODE
     hidden = true;
 #endif
-> = 0.07;
+> = 0.0;
 
 uniform int EnergyCarryStart <
     ui_category = "Merge & Gather (EXPERT)"; ui_category_closed = true;
@@ -1614,7 +1614,7 @@ uniform float MergeVisibility <
 #if !CRCGI_EXPERT_MODE
     hidden = true;
 #endif
-> = 1.0;
+> = 0.4;
 
 uniform float MergeVisibilityTolerance <
     ui_category = "Merge & Gather (EXPERT)"; ui_category_closed = true;
@@ -1624,7 +1624,7 @@ uniform float MergeVisibilityTolerance <
 #if !CRCGI_EXPERT_MODE
     hidden = true;
 #endif
-> = 0.03;
+> = 0.14;
 
 // ============================================================================
 // SECTION: Depth Separation
@@ -1636,7 +1636,7 @@ uniform float DepthSeparationLimit <
     ui_type = "slider"; ui_min = 0.05; ui_max = 20.0;
     ui_label = "Depth Separation Limit";
     ui_tooltip = "A surface only receives bounce from something close to it in depth, measured relative to\ndistance. At this value the bounce has faded to zero, so a character or pole far in front of\na wall no longer tints it. Lower = stricter. 20 = effectively off.\nLong draw distances (a road running to the horizon) need a high value. See also Far Cascade\nSeparation Relax and Foreground-to-Background Block.";
-> = 1.0;
+> = 3.0;
 
 uniform float DepthSeparationSoftness <
     ui_category = "Depth Separation"; ui_category_closed = true;
@@ -1666,7 +1666,7 @@ uniform float DepthSeparationFarRelax <
 #if !CRCGI_EXPERT_MODE
     hidden = true;
 #endif
-> = 0.15;
+> = 0.6;
 
 uniform float DepthTolScaling <
     ui_category = "Depth Separation"; ui_category_closed = true;
@@ -1711,7 +1711,7 @@ uniform float SilhouetteDepthGap <
 #if !CRCGI_EXPERT_MODE
     hidden = true;
 #endif
-> = 0.1;
+> = 0.075;
 
 uniform float ThinObjectScale <
     ui_category = "Hit Detection (EXPERT)"; ui_category_closed = true;
@@ -1721,7 +1721,7 @@ uniform float ThinObjectScale <
 #if !CRCGI_EXPERT_MODE
     hidden = true;
 #endif
-> = 1.29;
+> = 1.0;
 
 uniform float ObjectThickness <
     ui_category = "Hit Detection (EXPERT)"; ui_category_closed = true;
@@ -1741,7 +1741,7 @@ uniform float HitFrontTolerance <
 #if !CRCGI_EXPERT_MODE
     hidden = true;
 #endif
-> = 0.15;
+> = 0.1;
 
 uniform float HitThicknessCap <
     ui_category = "Hit Detection (EXPERT)"; ui_category_closed = true;
@@ -1751,7 +1751,7 @@ uniform float HitThicknessCap <
 #if !CRCGI_EXPERT_MODE
     hidden = true;
 #endif
-> = 0.35;
+> = 0.15;
 
 uniform float FacingCheckIntensity <
     ui_category = "Hit Detection (EXPERT)"; ui_category_closed = true;
@@ -1781,7 +1781,7 @@ uniform float FacingCheckBias <
 #if !CRCGI_EXPERT_MODE
     hidden = true;
 #endif
-> = 0.5;
+> = 0.225;
 
 uniform int RayDepthModel <
     ui_category = "Hit Detection (EXPERT)"; ui_category_closed = true;
@@ -1802,7 +1802,7 @@ uniform float PerspectiveLift <
 #if !CRCGI_EXPERT_MODE
     hidden = true;
 #endif
-> = 0.8;
+> = 0.4;
 
 uniform float RayDepthSlope <
     ui_category = "Hit Detection (EXPERT)"; ui_category_closed = true;
@@ -1822,7 +1822,7 @@ uniform float RayDepthDriftLimit <
 #if !CRCGI_EXPERT_MODE
     hidden = true;
 #endif
-> = 0.08;
+> = 0.3;
 
 // ============================================================================
 // SECTION: Geometry Reconstruction
@@ -1856,7 +1856,7 @@ uniform float NormalSmoothTexels <
 #if !CRCGI_EXPERT_MODE
     hidden = true;
 #endif
-> = 1.0;
+> = 1.4;
 
 uniform float NormalSmoothEdgeStop <
     ui_category = "Geometry Reconstruction (EXPERT)"; ui_category_closed = true;
@@ -1866,7 +1866,7 @@ uniform float NormalSmoothEdgeStop <
 #if !CRCGI_EXPERT_MODE
     hidden = true;
 #endif
-> = 0.0;
+> = 0.17;
 
 // ============================================================================
 // SECTION: GI Upsample
@@ -1882,7 +1882,7 @@ uniform int UpsampleMode <
 #if !CRCGI_EXPERT_MODE
     hidden = true;
 #endif
-> = 2;
+> = 1;
 
 uniform float UpsampleDepthSharpness <
     ui_category = "GI Upsample (EXPERT)"; ui_category_closed = true;
@@ -1938,7 +1938,7 @@ uniform int CascadeDebugMode <
     ui_items = "Radiance (interval only)\0Hit Coverage (fraction of rays that hit/blocked)\0Cascade Probes\0";
     ui_label = "Cascade Debug Shows";
     ui_tooltip = "What the single-cascade view shows. Radiance: the light that cascade's rays picked up (times\nDebug Gain). Hit Coverage: the fraction of its rays that hit or were blocked (white =\neverything hit), which shows how much of the screen the cascade actually reaches.\nCascade Probes: where every probe of every cascade sits this frame, as dots over the dimmed\npicture (one colour per cascade, nearest first: white, cyan, green, yellow, magenta, blue;\nlarger dots for the coarser cascades). A ring instead of a dot is a probe that could not be\nplaced on a solid surface: orange = on a thin feature, red = on the sky or beyond Max GI\nDistance. With Show Single Cascade set, only that cascade is drawn. Works without Show\nSingle Cascade.";
-> = 0;
+> = 1;
 
 // ============================================================================
 // SECTION: Debug: Normals & Canvas

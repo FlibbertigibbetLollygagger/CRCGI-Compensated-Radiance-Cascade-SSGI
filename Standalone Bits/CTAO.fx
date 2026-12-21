@@ -54,7 +54,7 @@ uniform float AutoFOVResponse <
 #if !CTAO_ADVANCED_SETTINGS
     hidden = true;
 #endif
-> = 0.7;
+> = 0.8;
 uniform float AutoFOVStrictness <
     ui_category = "Setup"; ui_category_closed = false;
     ui_type = "slider"; ui_min = 0.0; ui_max = 1.0; ui_step = 0.01;
@@ -102,7 +102,7 @@ uniform float OcclusionAmount <
     ui_type = "slider"; ui_min = 0.0; ui_max = 2.0; ui_step = 0.01;
     ui_label = "Occlusion Amount";
     ui_tooltip = "How much darker places that are more enclosed than their surroundings get (crevices, joints,\ncorners, the foot of an object, the ground under an overhang). Higher = darker; above 1 the\ndarkening keeps deepening (2 = twice the contrast of 1). 0 = off and every occlusion pass\nreturns at once (it costs almost nothing).\nLook at Debug View > Occlusion.";
-> = 1.65;
+> = 1.0;
 uniform float ImageDarkening <
     ui_category = "Occlusion"; ui_category_closed = true;
     ui_type = "slider"; ui_min = 0.0; ui_max = 1.0; ui_step = 0.01;
@@ -114,7 +114,7 @@ uniform float OcclusionPenumbra <
     ui_type = "slider"; ui_min = 0.0; ui_max = 2.0; ui_step = 0.01;
     ui_label = "Occlusion Penumbra";
     ui_tooltip = "Spreads the outer blur taps with blocker distance. Inner taps stay close for contact detail.\nSet to 0 for a fixed radius.";
-> = 1.0;
+> = 0.5;
 uniform float SkyOcclusionTolerance <
     ui_category = "Occlusion"; ui_category_closed = true;
     ui_type = "slider"; ui_min = 0.0; ui_max = 0.9; ui_step = 0.01;
@@ -123,7 +123,7 @@ uniform float SkyOcclusionTolerance <
 #if !CTAO_ADVANCED_SETTINGS
     hidden = true;
 #endif
-> = 0.3;
+> = 0.1;
 uniform float ContactRadiusTexels <
     ui_category = "Occlusion"; ui_category_closed = true;
     ui_type = "slider"; ui_min = 0.5; ui_max = 16.0; ui_step = 0.05;
@@ -132,7 +132,7 @@ uniform float ContactRadiusTexels <
 #if !CTAO_ADVANCED_SETTINGS
     hidden = true;
 #endif
-> = 10.0;
+> = 4.75;
 uniform float BroadRangeTexels <
     ui_category = "Occlusion"; ui_category_closed = true;
     ui_type = "slider"; ui_min = 0.0; ui_max = 64.0; ui_step = 0.25;
@@ -150,7 +150,7 @@ uniform float BroadStrength <
 #if !CTAO_ADVANCED_SETTINGS
     hidden = true;
 #endif
-> = 1.25;
+> = 1.15;
 uniform float OcclusionSurroundTexels <
     ui_category = "Occlusion"; ui_category_closed = true;
     ui_type = "slider"; ui_min = 0.5; ui_max = 8.0; ui_step = 0.05;
@@ -159,7 +159,7 @@ uniform float OcclusionSurroundTexels <
 #if !CTAO_ADVANCED_SETTINGS
     hidden = true;
 #endif
-> = 7.45;
+> = 5.0;
 uniform float ContactBiasTexels <
     ui_category = "Occlusion"; ui_category_closed = true;
     ui_type = "slider"; ui_min = 0.0; ui_max = 1.5; ui_step = 0.01;
@@ -168,7 +168,7 @@ uniform float ContactBiasTexels <
 #if !CTAO_ADVANCED_SETTINGS
     hidden = true;
 #endif
-> = 1.0;
+> = 0.2;
 uniform int BitmaskSlices <
     ui_category = "Occlusion"; ui_category_closed = true;
     ui_type = "slider"; ui_min = 1; ui_max = 4;
@@ -186,7 +186,7 @@ uniform int BitmaskSteps <
 #if !CTAO_ADVANCED_SETTINGS
     hidden = true;
 #endif
-> = 2;
+> = 6;
 uniform int BroadSteps <
     ui_category = "Occlusion"; ui_category_closed = true;
     ui_type = "slider"; ui_min = 2; ui_max = 8;
@@ -204,7 +204,7 @@ uniform float BitmaskStepPower <
 #if !CTAO_ADVANCED_SETTINGS
     hidden = true;
 #endif
-> = 1.05;
+> = 1.2;
 uniform float BitmaskThickness <
     ui_category = "Occlusion"; ui_category_closed = true;
     ui_type = "slider"; ui_min = 0.0; ui_max = 4.0; ui_step = 0.01;
@@ -213,7 +213,7 @@ uniform float BitmaskThickness <
 #if !CTAO_ADVANCED_SETTINGS
     hidden = true;
 #endif
-> = 0.5;
+> = 0.2;
 
 // ============================================================================
 // SECTION: Range & Falloff
@@ -250,7 +250,7 @@ uniform float OcclusionTemporalFrames <
 #if !CTAO_ADVANCED_SETTINGS
     hidden = true;
 #endif
-> = 16.0;
+> = 5.0;
 uniform float OcclusionBlur <
     ui_category = "Denoiser"; ui_category_closed = true;
     ui_type = "slider"; ui_min = 0.0; ui_max = 2.0; ui_step = 0.01;
@@ -259,7 +259,7 @@ uniform float OcclusionBlur <
 #if !CTAO_ADVANCED_SETTINGS
     hidden = true;
 #endif
-> = 1.4;
+> = 1.25;
 uniform float OcclusionDepthSharpness <
     ui_category = "Denoiser"; ui_category_closed = true;
     ui_type = "slider"; ui_min = 0.25; ui_max = 4.0; ui_step = 0.05;
@@ -268,7 +268,7 @@ uniform float OcclusionDepthSharpness <
 #if !CTAO_ADVANCED_SETTINGS
     hidden = true;
 #endif
-> = 0.25;
+> = 0.3;
 
 // ============================================================================
 // SECTION: Depth Separation
@@ -312,7 +312,7 @@ uniform float SilhouetteDepthGap <
 #if !CTAO_ADVANCED_SETTINGS
     hidden = true;
 #endif
-> = 0.1;
+> = 0.075;
 uniform float ObjectThickness <
     ui_category = "Object Thickness (ADV)"; ui_category_closed = true;
     ui_type = "slider"; ui_min = 0.005; ui_max = 1.0;
@@ -350,8 +350,8 @@ uniform int CTAODebugView <
 // ----------------------------------------------------------------------------
 // CRCGI settings the Occlusion's geometry and motion code reads that belong to CRCGI's GI: fixed at CRCGI's defaults
 // ----------------------------------------------------------------------------
-static const float NormalSmoothEdgeStop = 0.0;
-static const float NormalSmoothTexels = 1.0;
+static const float NormalSmoothEdgeStop = 0.17;
+static const float NormalSmoothTexels = 1.4;
 static const float SkyOcclusionContrast = 2.19;
 static const bool SmoothNormals = true;
 #define CTAO_EDGE_AA 0                // CRCGI's edge anti-aliasing belongs to its composite

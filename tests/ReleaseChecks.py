@@ -45,7 +45,7 @@ class Release(unittest.TestCase):
     def test_defaults(self):
         self.assertEqual(len(defaults), 184)
         self.assertEqual(hashlib.sha256(json.dumps(defaults, sort_keys=True).encode()).hexdigest(),
-                         '733b423261faf8a0f5070368661434b2b029571a8ff4832ad4bda22dc81e0258')
+                         'b3f23d0b7e8c8ae6241f6b03d247a862e9333c9ac15cd0b5eddc00e2a95230d9')
         for file in [ROOT / 'Compute Shader/CRCGI_v4_0.fx', next(pixel.glob('*01_*.fxh')), *standalone.glob('*.fx')]:
             uniforms = fxsource.parse_uniforms(file.read_text(encoding='utf-8'))
             common = {u['name']: u['default'] for u in uniforms if u['name'] in defaults}

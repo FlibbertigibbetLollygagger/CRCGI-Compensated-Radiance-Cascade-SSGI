@@ -1,7 +1,7 @@
 // Pass: probe tables (one per cascade level, one pixel per probe). Everything a cascade texel needs that depends only on its probe:
 // where the probe sits (ProbeGeometry: off thin features and the sky, the median depth for the coarse cascades, moved by the Far
 // Cascades jitter), its history
-// validity, the 4 parent weights of the merge and the 4 history weights of the far-cascade accumulation. Every texel of the probe
+// validity, the 4 parent weights and 4 parent visibilities of the merge and the 4 history weights of the far-cascade accumulation. Every texel of the probe
 // (4 to 4096 of them) reads it instead of computing it for itself.
 // ----------------------------------------------------------------------------
 
@@ -47,6 +47,7 @@ void ProbeTableCore(int level, float2 pos, out float4 oG, out float4 oW, out flo
         float2 th = TanHalf();
         float foot = TexelSizeT(d, th) * float(Np);
         float w[4];
+        float vis[4];
         [unroll]
         for (int j = 0; j < 4; j++)
         {
@@ -56,9 +57,13 @@ void ProbeTableCore(int level, float2 pos, out float4 oG, out float4 oW, out flo
             float4 gP;
             float2 puvP;
             ProbeGeometry(level + 1, idx, gP, puvP);
-            w[j] = bw.x * bw.y * (ProbeWeight(n, d, puv, gP, puvP, K, foot, th) * SegmentVisibility(puv, d, puvP, gP.z) + 1e-5);
+            // The base weight (bilinear x probe weight) is what the merge divides by; the segment visibility only scales what the
+            // parent adds, so it travels apart from it (R.w).
+            w[j] = bw.x * bw.y * (ProbeWeight(n, d, puv, gP, puvP, K, foot, th) + 1e-5);
+            vis[j] = SegmentVisibility(puv, d, puvP, gP.z);
         }
         oW = float4(w[0], w[1], w[2], w[3]);
+        oR.w = PackParentVisibility(float4(vis[0], vis[1], vis[2], vis[3]));
     }
 
     // History of the accumulated cascades: the 4 probes around the position the picture moved from, each counted only if it sat on
@@ -107,7 +112,7 @@ void ProbeTableCore(int level, float2 pos, out float4 oG, out float4 oW, out flo
         oH = (wsS > 0.05) ? wS / wsS : float4(wj[0], wj[1], wj[2], wj[3]) / max(ws, 1.0e-6);
         // An uncertain motion match halves the trust at most: the history is already limited to probes on the same surface, and
         // dropping it with every movement left the far cascades without accumulation exactly when the picture moves.
-        oR = float4(float2(i0), valid * lerp(0.5, 1.0, exp(-max(fl.z - 0.01, 0.0) * MotionRejection)), 0.0);
+        oR = float4(float2(i0), valid * lerp(0.5, 1.0, exp(-max(fl.z - 0.01, 0.0) * MotionRejection)), oR.w);
     }
 }
 
