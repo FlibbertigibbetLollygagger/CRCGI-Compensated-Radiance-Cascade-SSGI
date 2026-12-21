@@ -55,7 +55,7 @@ uniform float EmitterBoost <
     ui_tooltip = "Multiplier on the light of emitters. 1 = lamps bounce like any lit wall. Higher = lamps and bright spots throw more "
                  "light (and fireflies if too high). It multiplies on top of Pickup Brightness Cap, so a low cap does not limit it. See "
                  "also HDR Light Pickup.";
-> = 1.45;
+> = 1.5;
 
 uniform float MaxSampleLuminance <
     ui_category = "Light Pickup"; ui_category_closed = true;
@@ -65,7 +65,7 @@ uniform float MaxSampleLuminance <
                  "lit walls bounce about equally and there are no fireflies. Higher = brighter surfaces throw proportionally more light, "
                  "and small bright lights give fireflies. In Debug View > Hit Radiance Buffer every surface that reaches this cap looks "
                  "equally bright.";
-> = 0.11;
+> = 0.15;
 
 uniform float RelitBias <
     ui_category = "Light Pickup"; ui_category_closed = true;
@@ -78,7 +78,7 @@ uniform float RelitBias <
                  "not there stops glowing.\n"
                  "Light sources and bright, directly lit surfaces keep their image colour (see Relit Highlight Keep). 0 = image only, 1 "
                  "= fully relit. It reduces Multibounce Strength by the same share, because the relit pickup already passes bounce on.";
-> = 0.15;
+> = 0.1;
 
 uniform float RelitReflectance <
     ui_category = "Light Pickup"; ui_category_closed = true;
@@ -87,7 +87,7 @@ uniform float RelitReflectance <
     ui_tooltip = "How much of the light that reaches a relit surface it hands on. Each bounce is this much weaker than the last, so "
                  "lower values settle faster and keep rooms from filling with light, and higher values carry bounce farther. Does "
                  "nothing while Relit Pickup Bias is 0.";
-> = 0.2;
+> = 0.15;
 
 uniform float RelitDetail <
     ui_category = "Light Pickup"; ui_category_closed = true;
@@ -97,7 +97,7 @@ uniform float RelitDetail <
                  "slow baked lighting). 0 = every surface reflects the same, only its hue is kept. 1 = full detail (the edge of a baked "
                  "shadow may read as dark texture).\n"
                  "Does nothing while Relit Pickup Bias is 0.";
-> = 0.5;
+> = 0.3;
 
 uniform float RelitDetailRadius <
     ui_category = "Light Pickup"; ui_category_closed = true;
@@ -105,7 +105,7 @@ uniform float RelitDetailRadius <
     ui_label = "Relit Detail Radius (cascade texels)";
     ui_tooltip = "How far around a pixel the baked lighting is assumed to be constant, in effect texels. Larger = broader shadows and "
                  "light pools are removed from the reflectance, fine texture blurs into them. Does nothing while Relit Pickup Bias is 0.";
-> = 9.0;
+> = 6.0;
 
 uniform float RelitKeepBright <
     ui_category = "Light Pickup"; ui_category_closed = true;
@@ -114,5 +114,5 @@ uniform float RelitKeepBright <
     ui_tooltip = "Bright surfaces are mostly directly lit (sun, lamps), and direct light is in the image but not in the GI, so they keep "
                  "their image colour instead of being relit. 1 = surfaces above about 0.25-0.7 of display brightness are never relit. 0 "
                  "= only emitters are kept. Does nothing while Relit Pickup Bias is 0.";
-> = 0.6;
+> = 0.3;
 

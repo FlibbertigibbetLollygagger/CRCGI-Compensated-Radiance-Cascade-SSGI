@@ -50,7 +50,7 @@ uniform int CascadeDebugMode <
                  "cascade, nearest first: white, cyan, green, yellow, magenta, blue; larger dots for the coarser cascades). A ring "
                  "instead of a dot is a probe that could not be placed on a solid surface: orange = on a thin feature, red = on the sky "
                  "or beyond Max GI Distance. With Show Single Cascade set, only that cascade is drawn. Works without Show Single Cascade.";
-> = 0;
+> = 1;
 
 // ============================================================================
 // SECTION: Debug: Normals & Canvas

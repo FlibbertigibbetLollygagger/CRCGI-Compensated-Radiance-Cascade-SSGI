@@ -20,7 +20,7 @@ uniform int SkyColorSource <
     ui_tooltip = "Where the sky tint comes from. Scene Sky: the average hue of the sky pixels found at 6 points near the top of the "
                  "screen. Custom Color: Custom Sky Color. Blend: a mix set by Blend: Custom Amount. With no sky on screen the custom "
                  "colour is used.";
-> = 2;
+> = 0;
 
 uniform float3 SkyCustomColor <
     ui_category = "Sky"; ui_category_closed = true;
@@ -43,7 +43,7 @@ uniform float SkySaturation <
     ui_label = "Sky Tint Saturation";
     ui_tooltip = "Saturation of the sky tint. 0 = plain white sky light whatever the source, 1 = the sampled or custom colour as it is, "
                  "above 1 = exaggerated.";
-> = 0.38;
+> = 0.54;
 
 uniform float SkyColorInfluence <
     ui_category = "Sky"; ui_category_closed = true;
@@ -163,7 +163,7 @@ uniform float MergeEnergyCarry <
                  "energy far cascades lose (missed thin geometry, interpolation, depth rejection). Below 1 favours near light. Only "
                  "light is scaled, never visibility.\n"
                  "Energy Carry From Cascade limits which merges it applies to.";
-> = 1.2;
+> = 1.3;
 
 uniform float ProximityCameraDistanceInfluence <
     ui_category = "Range & Falloff"; ui_category_closed = true;

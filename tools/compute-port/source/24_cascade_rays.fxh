@@ -253,6 +253,28 @@ float SegmentVisibility(float2 uvA, float zA, float2 uvB, float zB)
     return 1.0 - MergeVisibility * occ;
 }
 
+// The 4 segment visibilities of a probe's parents travel in the probe table as one number (table R, w): each as the blocked share
+// 1 - visibility in 6 bits (0..63), the four side by side in 24 bits, which a float holds exactly. 0 = all four clear, which is also what
+// a probe without a merge (top cascade, off-surface) stores; 63 decodes to exactly 0, so a fully hidden parent adds nothing.
+float PackParentVisibility(float4 vis)
+{
+    float4 q = round(saturate(1.0 - vis) * 63.0);
+    return q.x + 64.0 * q.y + 4096.0 * q.z + 262144.0 * q.w;
+}
+
+float4 UnpackParentVisibility(float packed)
+{
+    float4 q;
+    float t = packed;
+    q.x = t - 64.0 * floor(t / 64.0);
+    t = floor(t / 64.0);
+    q.y = t - 64.0 * floor(t / 64.0);
+    t = floor(t / 64.0);
+    q.z = t - 64.0 * floor(t / 64.0);
+    q.w = floor(t / 64.0);
+    return saturate(1.0 - q / 63.0) * step(q, float4(62.5, 62.5, 62.5, 62.5));
+}
+
 // The 4 parent probes of a child probe: index of the first one and the bilinear position between them.
 void ParentGrid(int level, int2 probe, out int2 i0, out float2 f, out int2 maxProbe)
 {
@@ -263,8 +285,9 @@ void ParentGrid(int level, int2 probe, out int2 i0, out float2 f, out int2 maxPr
     f = gp - float2(i0);
 }
 
-// The merge of one texel. The parent weights (probe weight x segment visibility x bilinear weight) come from the probe table; the
-// parents' frames are rebuilt from their normals.
+// The merge of one texel. The parent weights (probe weight x bilinear weight) and the parents' segment visibilities come from the probe
+// table; the parents' frames are rebuilt from their normals. A parent adds its light x weight x visibility, and the sum is divided by the
+// weights alone: a hidden parent takes its share of the light away instead of handing it to the visible ones (no leak around corners).
 #define CRCGI_DEFINE_MERGE(NAME, PARENT_SAMPLER) \
 float4 NAME(int level, ProbeInfo p) \
 { \
@@ -275,6 +298,8 @@ float4 NAME(int level, ProbeInfo p) \
     ParentGrid(level, p.probe, i0, f, maxProbe); \
     float4 wv = FetchPTW(level, p.probe); \
     float pW[4] = { wv.x, wv.y, wv.z, wv.w }; \
+    float4 vv = UnpackParentVisibility(FetchPTR(level, p.probe).w); \
+    float pV[4] = { vv.x, vv.y, vv.z, vv.w }; \
     int2 pIdx[4]; \
     float3 pT[4]; \
     float3 pB[4]; \
@@ -308,7 +333,7 @@ float4 NAME(int level, ProbeInfo p) \
                 float2 fc = clamp(DiskToSquare(lp.xy) * float(Np), float2(0.5, 0.5), float2(float(Np) - 0.5, float(Np) - 0.5)); \
                 float2 cc = BilinearDirectionMerge ? fc : (floor(fc) + 0.5); \
                 float4 uvq = float4((float2(pIdx[j2] * Np) + cc) / CASC_SIZE, 0, 0); \
-                sumV += tex2Dlod(PARENT_SAMPLER, uvq) * pW[j2]; \
+                sumV += tex2Dlod(PARENT_SAMPLER, uvq) * (pW[j2] * pV[j2]); \
                 sumW += pW[j2]; \
             } \
         } \

@@ -9,6 +9,7 @@ struct MergeFrame
 {
     int2 index;
     float weight;
+    float visibility;
     float3 normal;
     float3 tangent;
     float3 bitangent;
@@ -29,12 +30,14 @@ void PrepareProbe(int level, int2 probe, uint slot)
     float2 offset;
     ParentGrid(level, probe, base, offset, maxProbe);
     float4 weights = FetchPTW(level, probe);
+    float4 visibilities = UnpackParentVisibility(FetchPTR(level, probe).w);
     [loop]
     for (int i = 0; i < 4; ++i)
     {
         MergeFrame frame;
         frame.index = clamp(base + int2(i & 1, i >> 1), int2(0, 0), maxProbe);
         frame.weight = weights[i];
+        frame.visibility = visibilities[i];
         frame.normal = OctDecode(tex2Dlod(sGeoN, float4(FetchPTG(level + 1, frame.index).xy, 0, 0)).xy);
         BuildFrame(frame.normal, frame.tangent, frame.bitangent);
         SharedParent[slot * 4 + i] = frame;
@@ -84,6 +87,7 @@ def insert_probe_sharing(text):
     float3 pB[4];
     float3 pN[4];
     float pW[4];
+    float pV[4];
     [loop]
     for (int j = 0; j < 4; ++j)
     {
@@ -93,6 +97,7 @@ def insert_probe_sharing(text):
         pB[j] = frame.bitangent;
         pN[j] = frame.normal;
         pW[j] = frame.weight;
+        pV[j] = frame.visibility;
     }
 '''
     # A preprocessor indirection keeps the same merge loop for the fallback and shared paths.

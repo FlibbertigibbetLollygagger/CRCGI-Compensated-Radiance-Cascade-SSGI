@@ -18,7 +18,7 @@ uniform int StepsNear <
     ui_label = "Ray Steps: Cascades 1-2 (near)";
     ui_tooltip = "Samples per ray in cascades 1 and 2 (the short ones). Each ray only covers its own short interval, so a few are "
                  "enough. Raise it if thin geometry close to surfaces is missed. Cost grows linearly.";
-> = 6;
+> = 8;
 
 uniform int StepsFar <
     ui_category = "Radiance Cascades"; ui_category_closed = true;
@@ -36,7 +36,7 @@ uniform float CascadeReach <
                  "cascades from Reach Applies From Cascade onwards are spread evenly between the end of the cascade before them and this "
                  "distance, the earlier cascades keep their natural layout. Lower = the far cascades look at nearer geometry with finer "
                  "steps (steadier). Higher = light from farther across the screen. Look at Show Single Cascade.";
-> = 0.4;
+> = 0.45;
 
 uniform int AdaptiveRays <
     ui_category = "Radiance Cascades"; ui_category_closed = true;
@@ -65,7 +65,7 @@ uniform float CascadeOverlap <
     ui_label = "Cascade Cross-Fade";
     ui_tooltip = "Each cascade's rays continue this fraction into the next cascade's interval and fade out there while the next one "
                  "fades in. Removes rings at fixed distances from edges. Costs that fraction of extra steps. 0 = off.";
-> = 0.3;
+> = 0.25;
 
 uniform float StartJitterAmount <
     ui_category = "Radiance Cascades"; ui_category_closed = true;
@@ -105,7 +105,7 @@ uniform float GatherSmoothing <
     ui_label = "Gather Smoothing (quality)";
     ui_tooltip = "How the final per-pixel GI reads the cascade probes. 0 = bilinear over 4 probes. Above 0 = a wider tent over 16 "
                  "probes: smoother GI and less blockiness on the probe grid (still edge-aware). Costs a few more fetches per pixel.";
-> = 1.0;
+> = 0.8;
 
 uniform bool BilinearDirectionMerge <
     ui_category = "Merge & Gather"; ui_category_closed = true;
@@ -121,7 +121,7 @@ uniform float ProbeDepthSharpness <
     ui_label = "Probe Edge Sharpness";
     ui_tooltip = "How strictly probes interpolate only with probes on the same surface (used by the gather and by cascade merging). "
                  "Higher = crisper silhouettes and less light leaking across edges. Lower = smoother but more bleed.";
-> = 10.0;
+> = 18.0;
 
 uniform int ProbeWeightMode <
     ui_category = "Merge & Gather"; ui_category_closed = true;
@@ -131,7 +131,7 @@ uniform int ProbeWeightMode <
     ui_tooltip = "How the merge, gather and structure lookup decide that a neighbouring probe lies on the same surface. Relative depth + "
                  "normal: depth gap relative to distance times normal agreement. Surface plane distance: distance from the receiver's "
                  "tangent plane, which keeps floors and walls seen at grazing angles smooth. Probe Edge Sharpness scales both.";
-> = 0;
+> = 1;
 
 uniform float ProbeNormalPower <
     ui_category = "Merge & Gather"; ui_category_closed = true;
@@ -139,7 +139,7 @@ uniform float ProbeNormalPower <
     ui_label = "Probe Normal Agreement Power";
     ui_tooltip = "Only used with Relative depth + normal weighting. Probes count by their normal agreement raised to this. Higher = a "
                  "probe on a differently facing surface counts for much less (sharper creases).";
-> = 5.325;
+> = 10.0;
 
 uniform float MergeSharpnessFalloff <
     ui_category = "Merge & Gather"; ui_category_closed = true;
@@ -147,7 +147,7 @@ uniform float MergeSharpnessFalloff <
     ui_label = "Merge Sharpness Falloff";
     ui_tooltip = "Makes the merge blend more freely in the coarse far cascades than in the fine near ones: Probe Edge Sharpness is "
                  "divided by 1 plus this times the cascade number. 0 = the same sharpness at every cascade.";
-> = 0.075;
+> = 1.0;
 
 uniform float MergeHorizon <
     ui_category = "Merge & Gather"; ui_category_closed = true;
@@ -155,7 +155,7 @@ uniform float MergeHorizon <
     ui_label = "Merge Horizon Cutoff";
     ui_tooltip = "A parent probe is skipped for a direction that lies closer than this to its horizon. Avoids reading grazing directions "
                  "the parent's surface cannot see. 0 = off.";
-> = 0.07;
+> = 0.0;
 
 uniform int EnergyCarryStart <
     ui_category = "Merge & Gather"; ui_category_closed = true;
@@ -172,7 +172,7 @@ uniform float MergeVisibility <
     ui_tooltip = "When a cascade is merged into the one below, the straight line from the child probe to each parent probe is checked "
                  "against the depth buffer (3 taps). A parent hidden behind something (a pillar, a wall edge) is down-weighted by this "
                  "much, so light does not leak around corners. 0 = off.";
-> = 1.0;
+> = 0.4;
 
 uniform float MergeVisibilityTolerance <
     ui_category = "Merge & Gather"; ui_category_closed = true;
@@ -181,5 +181,5 @@ uniform float MergeVisibilityTolerance <
     ui_tooltip = "How far, relative to its depth, a surface must stick out in front of the line between two probes to count as blocking "
                  "it. Higher = only clear occluders count (fewer false blocks on bumpy surfaces). Lower = stricter. Does nothing while "
                  "Merge Visibility Check is 0.";
-> = 0.03;
+> = 0.14;
 

@@ -23,14 +23,14 @@ uniform float OcclusionTemporalFrames <
     ui_tooltip = "About how many frames the Occlusion's history represents, separate from the GI's Frames Accumulated.\n"
                  "1 = no history. Higher = steadier occlusion, but longer trails behind moving objects. The history is held inside the "
                  "range of this frame's neighbours on the same surface, so it never drifts far. Needs Temporal Accumulation.";
-> = 16.0;
+> = 5.0;
 
 uniform float OcclusionBlur <
     ui_category = "Denoiser"; ui_category_closed = true;
     ui_type = "slider"; ui_min = 0.0; ui_max = 2.0; ui_step = 0.01;
     ui_label = "Occlusion Blur";
     ui_tooltip = "Blends the depth-aware separable filter, separate from the GI denoise. At 0 only temporal filtering and the surround remain. Above 1 the outer taps spread farther.";
-> = 1.4;
+> = 1.25;
 
 uniform float OcclusionDepthSharpness <
     ui_category = "Denoiser"; ui_category_closed = true;
@@ -39,7 +39,7 @@ uniform float OcclusionDepthSharpness <
     ui_tooltip = "How strictly the Occlusion blur stays on the texel's own surface.\n"
                  "Higher = it stops at smaller depth steps (less smoothing across bumps and creases). Lower = more smoothing across "
                  "them.";
-> = 0.25;
+> = 0.3;
 
 uniform float TemporalFrames <
     ui_category = "Denoiser"; ui_category_closed = true;
@@ -49,7 +49,7 @@ uniform float TemporalFrames <
     ui_tooltip = "About how many frames the GI history represents. 1 = no accumulation. Higher = steadier light but longer trails when "
                  "the light changes. Far cascades accumulate more on top of this (see Far Cascades: Accumulation Growth), up to 64 "
                  "frames.";
-> = 16.0;
+> = 12.0;
 
 uniform float TemporalLightGuard <
     ui_category = "Denoiser"; ui_category_closed = true;
@@ -58,7 +58,7 @@ uniform float TemporalLightGuard <
     ui_tooltip = "Drops the history where the light really changed. Differences inside the pixel's own noise are ignored first, so noise never "
                  "counts as a change. A relative brightness difference of this value beyond the noise gives no blend at all, half of it gives half. "
                  "Lower = stricter (less ghosting, less smoothing).";
-> = 0.75;
+> = 0.6;
 
 uniform float TemporalDepthGuard <
     ui_category = "Denoiser"; ui_category_closed = true;
@@ -66,7 +66,7 @@ uniform float TemporalDepthGuard <
     ui_label = "Depth Change Guard";
     ui_tooltip = "Drops the history where the surface moved: a relative depth difference of this value gives no blend. Stops light "
                  "trailing behind moving objects and in newly revealed areas. Lower = stricter.";
-> = 0.65;
+> = 0.45;
 
 uniform float MotionRejection <
     ui_category = "Denoiser"; ui_category_closed = true;
@@ -76,7 +76,7 @@ uniform float MotionRejection <
                  "objects). There the history is held close to the current frame's brightness (within its own noise) and its weight "
                  "lowered, at most to half, so the accumulation keeps running while anything moves. Higher = shorter trails, 0 = trust "
                  "the motion everywhere.";
-> = 6.0;
+> = 120.0;
 
 uniform float TemporalJitter <
     ui_category = "Denoiser"; ui_category_closed = true;
@@ -104,7 +104,7 @@ uniform float FarAccumGrowth <
     ui_tooltip = "Each cascade from Far Cascades: Accumulate From Cascade onwards accumulates Frames Accumulated times this, once more "
                  "for every step past the start cascade, capped at 64 frames. 1 = the same as the rest of the GI. Higher = steadier far "
                  "light that reacts more slowly to lighting changes.";
-> = 1.3;
+> = 1.0;
 
 uniform float FarJitter <
     ui_category = "Denoiser"; ui_category_closed = true;
@@ -129,7 +129,7 @@ uniform int DenoiseIterations <
                  "Spacing 1). Passes never blur across depth edges or surface corners. Settled, clean pixels stay sharp on their own; noisy "
                  "and young ones are blurred widely. 5 = very smooth, RTGI-like. 2-3 = sharper and cheaper. The Occlusion has its own "
                  "filter (Occlusion Denoise).";
-> = 5;
+> = 2;
 
 uniform float DenoiseBlurStrength <
     ui_category = "Denoiser"; ui_category_closed = true;
@@ -146,7 +146,7 @@ uniform float DenoiseStep <
     ui_label = "Denoise Tap Spacing (texels)";
     ui_tooltip = "Scales the tap spacing of every denoise pass (1 = contiguous taps in the first pass, doubling per pass). Above 1 the reach grows "
                  "without extra passes, but faint grid patterns can appear. Below 1 the filter is finer and softer.";
-> = 0.9;
+> = 1.0;
 
 uniform float DenoiseVarianceGuide <
     ui_category = "Denoiser"; ui_category_closed = true;
@@ -155,7 +155,7 @@ uniform float DenoiseVarianceGuide <
     ui_tooltip = "Lets the measured noise of each pixel (from its accumulated history, or its neighbourhood while it is new) steer the filter: "
                  "noisy pixels blur widely, clean ones stay sharp, so real lighting edges (a shadow boundary, a bright patch) survive. 0 = only "
                  "depth and normal guide the filter (smoothest, softens light detail).";
-> = 0.95;
+> = 0.75;
 
 uniform float DenoiseDepthScale <
     ui_category = "Denoiser"; ui_category_closed = true;
@@ -183,7 +183,7 @@ uniform float DenoiseDepthSharpness <
     ui_label = "Denoise Edge Sharpness";
     ui_tooltip = "Strength of the edge test chosen in Denoise Edge Test. Higher = stricter (stops at smaller depth steps, more residual "
                  "noise near edges). Lower = more blur across edges.";
-> = 1.75;
+> = 1.0;
 
 uniform float DenoiseNormalPower <
     ui_category = "Denoiser"; ui_category_closed = true;
@@ -191,7 +191,7 @@ uniform float DenoiseNormalPower <
     ui_label = "Denoise Normal Power";
     ui_tooltip = "Taps count by their normal agreement raised to this. Higher = the blur stops at creases and corners. Lower = it blurs "
                  "across them.";
-> = 0.5;
+> = 5.0;
 
 // ============================================================================
 // SECTION: Edge Anti-Aliasing

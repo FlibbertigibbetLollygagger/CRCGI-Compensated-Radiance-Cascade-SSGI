@@ -13,7 +13,7 @@ uniform float DepthSeparationLimit <
                  "effectively off.\n"
                  "Long draw distances (a road running to the horizon) need a high value. See also Far Cascade Separation Relax and "
                  "Foreground-to-Background Block.";
-> = 1.0;
+> = 3.0;
 
 uniform float DepthSeparationSoftness <
     ui_category = "Depth Separation"; ui_category_closed = true;
@@ -40,7 +40,7 @@ uniform float DepthSeparationFarRelax <
                  "track), so the Depth Separation Limit rejects far hits much more often than near ones and the far cascades lose "
                  "energy. This raises the limit for the far cascades: it is multiplied by 1 plus this times the cascade number. 0 = the "
                  "same limit in every cascade.";
-> = 0.15;
+> = 0.6;
 
 uniform float DepthTolScaling <
     ui_category = "Depth Separation"; ui_category_closed = true;
@@ -86,7 +86,7 @@ uniform float SilhouetteDepthGap <
     ui_tooltip = "How far behind the object (relative to its depth, and to its own surface "
                  "plane) a pixel must be to count as the object's edge. Lower finds subtler edges but starts mistaking steep slopes and "
                  "depth noise for edges. Higher only finds clear edges.";
-> = 0.1;
+> = 0.075;
 
 uniform float ThinObjectScale <
     ui_category = "Hit Detection"; ui_category_closed = true;
@@ -96,7 +96,7 @@ uniform float ThinObjectScale <
                  "band (rays hit them more easily). Lower = rays pass behind them more easily.\n"
                  "The result is still limited by Object Thickness Cap, so once the measured thickness times this reaches the cap, "
                  "raising it further changes nothing.";
-> = 1.29;
+> = 1.0;
 
 uniform float ObjectThickness <
     ui_category = "Hit Detection"; ui_category_closed = true;
@@ -116,7 +116,7 @@ uniform float HitFrontTolerance <
     ui_tooltip = "How far IN FRONT of a surface, as a fraction of its hit band, a ray may stop and still count as a hit. 0 = the ray "
                  "must be inside the band. Raise it if rays miss grazing surfaces (floors seen at a low angle) because they stop just "
                  "short.";
-> = 0.15;
+> = 0.1;
 
 uniform float HitThicknessCap <
     ui_category = "Hit Detection"; ui_category_closed = true;
@@ -128,7 +128,7 @@ uniform float HitThicknessCap <
                  "grass next to the camera from far behind, which darkens everything around the player and makes the far cascades "
                  "splotchy. Lower = stricter. 1 = effectively off.\n"
                  "If Object Thickness Cap plus the ray step is already below this, this changes nothing.";
-> = 0.35;
+> = 0.15;
 
 uniform float FacingCheckIntensity <
     ui_category = "Hit Detection"; ui_category_closed = true;
@@ -153,7 +153,7 @@ uniform float FacingCheckBias <
     ui_label = "Facing Check Bias";
     ui_tooltip = "How much light a surface seen exactly edge-on still gives (the added term of the facing weight, see Facing Check "
                  "Steepness). Raise it so grazing hits still bounce, lower it to cut them.";
-> = 0.5;
+> = 0.225;
 
 uniform int RayDepthModel <
     ui_category = "Hit Detection"; ui_category_closed = true;
@@ -175,7 +175,7 @@ uniform float PerspectiveLift <
     ui_label = "Perspective Ray Lift (texels)";
     ui_tooltip = "Only used with Perspective-correct. How far rays start off the surface along its normal, in texels. Higher avoids rays "
                  "hitting their own surface on curved or noisy geometry (self-shadow speckle). Too high loses contact bounce.";
-> = 0.8;
+> = 0.4;
 
 uniform float RayDepthSlope <
     ui_category = "Hit Detection"; ui_category_closed = true;
@@ -194,5 +194,5 @@ uniform float RayDepthDriftLimit <
     ui_tooltip = "Caps how far a ray's expected depth may drift from the surface it started on, however far it travels, so long rays "
                  "cannot leave the depth range of everything on screen. Used by both ray depth models. Games spread depth differently, "
                  "so very long draw distances may need a different value (or Relative Depth Tolerances).";
-> = 0.08;
+> = 0.3;
 

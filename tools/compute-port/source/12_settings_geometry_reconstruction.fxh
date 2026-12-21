@@ -28,7 +28,7 @@ uniform float NormalSmoothTexels <
     ui_label = "Normal Smoothing Radius (texels)";
     ui_tooltip = "Distance of the 4 neighbours averaged into each rebuilt normal, in effect texels (CRCGI_RESOLUTION_DIVISOR screen "
                  "pixels each). Larger = calmer normals and rounder corners. Does nothing with Smoothed Normals off.";
-> = 1.0;
+> = 1.4;
 
 uniform float NormalSmoothEdgeStop <
     ui_category = "Geometry Reconstruction"; ui_category_closed = true;
@@ -36,7 +36,7 @@ uniform float NormalSmoothEdgeStop <
     ui_label = "Normal Smoothing Edge Stop";
     ui_tooltip = "Leaves neighbours that are off this pixel's surface plane out of the normal average. 0 = every neighbour counts (a "
                  "twig blends with the wall behind it), 1 = full edge stop. Does nothing with Smoothed Normals off.";
-> = 0.0;
+> = 0.17;
 
 // ============================================================================
 // SECTION: GI Upsample
@@ -52,7 +52,7 @@ uniform int UpsampleMode <
                  "surface, and a thin feature that matches none takes the closest in depth instead of a blend of other surfaces. Surface "
                  "plane judges by distance from the pixel's tangent plane, relative depth by the depth gap. Bilinear: plain filtering "
                  "(cheapest, halos at depth edges).";
-> = 2;
+> = 1;
 
 uniform float UpsampleDepthSharpness <
     ui_category = "GI Upsample"; ui_category_closed = true;

@@ -34,7 +34,7 @@ uniform float AutoFOVResponse <
     ui_tooltip = "How quickly the automatic field of view follows a change (a zoom, aiming down sights).\n"
                  "Higher = follows within fewer frames of turning, but more of each measurement's noise shows.\n"
                  "0 = it no longer changes once it has settled.";
-> = 0.7;
+> = 0.8;
 
 uniform float AutoFOVStrictness <
     ui_category = "Setup"; ui_category_closed = false;
@@ -66,7 +66,7 @@ uniform float Intensity <
                  "itself (it ignores this slider and uses Debug Gain), so you can "
                  "judge the light before you add it.\n"
                  "Every other slider shapes the light, this one scales the result: set it last.";
-> = 1.7;
+> = 1.2;
 
 uniform float FogDimsLighting <
     ui_category = "Setup"; ui_category_closed = false;
@@ -83,7 +83,7 @@ uniform float DarkSurfacesBlock <
                  "object (armour, rock faces, shadowed bark) are blocked by it instead of picking up the bright light behind it. Dark "
                  "objects then darken their surroundings. 0 = off, higher = stronger.\n"
                  "What counts as dark is set by Surface Bounce Threshold. The thicker band is still limited by Max Hit Thickness.";
-> = 0.5;
+> = 0.1;
 
 uniform float GITemperature <
     ui_category = "Setup"; ui_category_closed = false;

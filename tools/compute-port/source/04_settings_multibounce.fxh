@@ -20,7 +20,7 @@ uniform float MultibounceAmount <
                  "GI you see (it includes GI Intensity, so raising the intensity raises the bounce too). Above 1 rooms and caves glow. "
                  "It always settles: the loop is held below 0.9 per bounce.\n"
                  "It is scaled down by Relit Pickup Bias, because the relit pickup already passes bounce on.";
-> = 1.1;
+> = 1.0;
 
 uniform float MultibounceAlbedo <
     ui_category = "Multibounce"; ui_category_closed = true;
@@ -29,7 +29,7 @@ uniform float MultibounceAlbedo <
     ui_tooltip = "How much light an average surface reflects. It is combined with "
                  "each surface's own colour, after the colour of the light on it is divided out, so a white wall under red light bounces "
                  "red light, not ever redder light. Higher = more bounce, lower = it settles sooner and rooms fill less.";
-> = 0.35;
+> = 0.3;
 
 uniform int MultibounceFromCascade <
     ui_category = "Multibounce"; ui_category_closed = true;
@@ -45,7 +45,7 @@ uniform float MultibounceSpread <
     ui_label = "Multibounce Spread";
     ui_tooltip = "How wide the bounce is read around a hit. It follows the width of the ray that found the hit (near hits tight, far "
                  "hits broad). 1 = matched to the ray, lower = sharper, higher = broader and slower to build up.";
-> = 0.9;
+> = 0.8;
 
 uniform float MultibounceSurfaceMatch <
     ui_category = "Multibounce"; ui_category_closed = true;
@@ -55,7 +55,7 @@ uniform float MultibounceSurfaceMatch <
                  "and not by blur. 0 = plain read.\n"
                  "Only used with CRCGI_SECONDARY_DIVISOR 0. With the map version (any other value) the bounce is weighted by depth only "
                  "and this does nothing.";
-> = 0.6;
+> = 0.5;
 
 // ============================================================================
 // SECTION: Bounce Shaping
@@ -99,7 +99,7 @@ uniform float SaturationBoost <
     ui_tooltip = "Colour saturation of the bounce light before it is added. 0 = as picked up. Raising it makes coloured surfaces tint "
                  "their surroundings more (colour bleeding). It shapes only what is shown, never the light that bounces again, so it "
                  "cannot build up from frame to frame. The top of the range is very strong, go in small steps.";
-> = 1.2;
+> = 0.6;
 
 uniform float BlueFilter <
     ui_category = "Colors & Temperature"; ui_category_closed = true;
@@ -107,7 +107,7 @@ uniform float BlueFilter <
     ui_label = "Blue Light Filter";
     ui_tooltip = "Desaturates bounce light whose hue is near Blue Filter Hue (toward grey). 0 = off, 1 = removes the colour completely "
                  "inside the hue band. Use it to stop sky-blue or cold surfaces from tinting everything blue.";
-> = 0.2;
+> = 0.0;
 
 uniform float BlueFilterHue <
     ui_category = "Colors & Temperature"; ui_category_closed = true;
@@ -131,7 +131,7 @@ uniform float RedFilter <
     ui_label = "Red Light Filter";
     ui_tooltip = "Desaturates bounce light whose hue is near Red Filter Hue. 0 = off, 1 = full. Use it to calm warm tints from lamps, "
                  "sand or sunsets.";
-> = 0.2;
+> = 0.0;
 
 uniform float RedFilterHue <
     ui_category = "Colors & Temperature"; ui_category_closed = true;
@@ -152,7 +152,7 @@ uniform float GreenFilter <
     ui_type = "slider"; ui_min = 0.0; ui_max = 1.0;
     ui_label = "Green Light Filter";
     ui_tooltip = "Desaturates bounce light whose hue is near Green Filter Hue. 0 = off, 1 = full. Use it to reduce green spill from grass and foliage.";
-> = 0.2;
+> = 0.0;
 
 uniform float GreenFilterHue <
     ui_category = "Colors & Temperature"; ui_category_closed = true;

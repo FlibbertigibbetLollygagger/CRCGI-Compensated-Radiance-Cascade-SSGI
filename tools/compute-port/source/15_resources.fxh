@@ -46,9 +46,9 @@ sampler2D sC5 { Texture = CRCGIV40_C5; MinFilter = LINEAR; MagFilter = LINEAR; M
 
 // Probe tables: what every texel of a probe needs that depends only on the probe, computed once per probe (one texel per probe).
 // G: xy = where the probe sits (uv), z = its depth, w = history validity of the probe (0 = new area, 1 = settled).
-// W: weights of the 4 bilinear parent probes for the merge (probe weight x segment visibility x bilinear weight).
+// W: weights of the 4 bilinear parent probes for the merge (probe weight x bilinear weight; the merge divides by these).
 // H: weights of the 4 history probes of the far-cascade accumulation, already normalised.
-// R: xy = first history probe index, z = history trust, w = unused.
+// R: xy = first history probe index, z = history trust, w = the 4 parent segment visibilities, packed (0 = all clear).
 #define CRCGI_DEFINE_PROBE_TABLE(L, TW, TH) \
     texture2D CRCGIV40_PT##L##G { Width = TW; Height = TH; Format = RGBA32F; }; \
     texture2D CRCGIV40_PT##L##W { Width = TW; Height = TH; Format = RGBA32F; }; \
