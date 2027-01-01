@@ -15,9 +15,9 @@ Give me performance data on Reddit or something, make pull requests, try improvi
 I never accepted 1spp RT/PT as a good real time rendering method. The drawbacks simply outweigh the benefits and 1spp RT/PT is a very very bad compromise and they usually lack the backbone of a good lighting system like accurate materials and BRDF models, and even though it might seem hyperbolic, those implementations are just as good or bad as CRCGI, minus their access to native game engine data and 3D world space, both of which are engineered around in CRCGI. This shader is made with gameplay in mind, not screeenshots. Many people still use **60 tier GPUs, and many users are stuck in 8GB of VRAM. Do not let your GPU model dictate if you deserve good graphics. Decide it on your own and take control.
 
 Comparison shots + some debug views:
-[Docs/v4_Screenshots.md](Docs/v4_Screenshots.md).
+[Docs/v5_Screenshots.md](Docs/v5_Screenshots.md).
 
-Implementation and showcase in The Witcher 3 Remastered: 
+Implementation and showcase in The Witcher 3 Remastered, not updated as frequently as this repo:
 https://www.nexusmods.com/witcher3/mods/15843
 
 ## What you get
@@ -53,7 +53,7 @@ CTAO measures the thickness instead. For every surface it finds the object's edg
 
 ## How it compares to the real thing
 
-When it is calibrated carefully, CRCGI is a genuine alternative to The Witcher 3's own ray-traced GI and ambient occlusion. Its multibounce is richer, and its slight shimmer in dark areas ("boiling") is about the same. Where it falls behind is very thin geometry, such as Geralt's beard and hair: those are too thin for screen-space methods to measure reliably, so they can look noisier. Hair can also come out a little darker than without the effect. The game's own path-traced mode shows the same darkening on Jeraldo's beard and hair which is really funny, and CRCGI's is milder. All of this costs a fraction of what the ray-traced modes cost.
+When it is calibrated carefully, CRCGI is a genuine alternative to The Witcher 3's own ray-traced GI and ambient occlusion. Its multibounce is richer, and its slight shimmer in dark areas ("boiling") is about the same or less. Where it falls behind is very thin geometry, such as Geralt's beard and hair: those are too thin for screen-space methods to measure reliably, so they can look noisier. Hair can also come out a little darker than without the effect. The game's own path-traced mode shows the same darkening on Jeraldo's beard and hair which is really funny, and CRCGI's is milder. All of this costs a fraction of what the ray-traced modes cost.
 
 ## What it can't do
 
@@ -62,14 +62,14 @@ CRCGI only knows what is on screen, so it can't be perfect.
 - **Hidden things don't exist to it.** A light source behind a wall, or behind the camera, adds nothing once the off-screen memory has forgotten it. The memory follows the camera's turns but clears with fast motion, and it is also cleared on camera cuts. World space mode (default option) uses calculated camera metrics to make the offscreen projection more accurate.
 - **The depth buffer is all the geometry it has.** Normals are rebuilt from depth, so very fine surface detail is lost, and thin features such as hair, grass and wires are hard to measure. The effect recognises them and deliberately treats them gently.
 - **Motion is estimated from the picture.** ReShade gives no camera data or motion vectors, so very fast motion, moving characters and sudden lighting changes are where history gets thrown away and the image can get briefly noisier.
-- **The field of view must be right.** The camera's field of view can't be read from the game. Set it in the Setup section, or let the automatic estimate follow it while the camera turns. FOV estimation works reliably enough to be enabled by default.
+- **The field of view must be right.** The camera's field of view can't be read from the game. Set it in the Setup section, or let the automatic estimate follow it while the camera turns. FOV estimation works reliably enough to be enabled by default. It is recommended to set a rough FOV value within 5 degrees anyways.
 - **It adds to the game's lighting.** The light it picks up is the light the game already drew, so a game with no light in a place gives CRCGI nothing to bounce there.
 
 ## Installing
 
 Pick one build. They can't be installed at the same time.
 
-**Pixel shader build (works everywhere):** copy Pixel Shaders contents into `reshade-shaders/Shaders`.
+**Pixel shader build (works everywhere):** copy Pixel Shaders contents into `reshade-shaders/Shaders`. Has an optional add-on with limited functionality. 
 
 **Compute build (faster):**
 
@@ -84,7 +84,7 @@ Tonemapper conversion and AO are provided as standalone effects. Don't use them 
 
 The menu shows the basic settings. Navigate to the Add-on's For Nerds tab to enable advanced and expert controls. For Pixel Shader version, use preprocessor definitions.
 
-A master slider at 0 turns its part off completely. **GI Intensity** at 0 skips all the lighting work, and **Occlusion Amount** at 0 skips all the shadowing. With both at 0, CRCGI does nothing but the tonemapper conversion and costs almost nothing. 
+A master slider at 0 turns its part off completely, as mentioned above. **GI Intensity** at 0 skips all the lighting work, and **Occlusion Amount** at 0 skips all the shadowing. With both at 0, CRCGI does nothing but the tonemapper conversion and costs almost nothing. 
 
 The full technical description of the pipeline, every setting and every optimization is in [Docs/documentation.md](Docs/documentation.md). Integrating the add-on, or porting your own effect to it, is covered in [Docs/integration.md](Docs/integration.md).
 
@@ -96,6 +96,9 @@ My setup:
 - Intel i7-11850H
 - The Witcher 3: Wild Hunt 5.01 for compute shader, Assassins Creed Director's Cut for pixel shader test.
 - 1440p target resolution
+- 5ms render time on average
+
+Side note: in synthetic tests, 3050 Laptop 4GB was able to hit a rough 5ms output in 1080p, but in game testing is not done. It does however, indicate that Steam Deck can hit the 800p/30fps target in games, though it is untested.
 
 VRAM usage and CPU overhead are basically irrelevant for this specific implementation of GI and AO. even if you have a high end GPU, you can use this instead of native RTGI for less CPU/VRAM dependancy.
 
