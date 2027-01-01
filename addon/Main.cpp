@@ -1,4 +1,4 @@
-// CRCGI v4.0 Compute Offload: the add-on's entry points and its ReShade events. Everything else lives in the modules:
+// CRCGI v5.0 Compute Offload: the add-on's entry points and its ReShade events. Everything else lives in the modules:
 //   Compute/ComputeDevice      manifests -> kernels, textures and dispatches on the game's device
 //   UIExclusion/ShaderTracker  shader hashes, the UI mask snapshot, frame generation detection
 //   UI/OverlayUI               the overlay
@@ -13,9 +13,9 @@
 
 using namespace reshade::api;
 
-extern "C" __declspec(dllexport) const char *NAME = "CRCGI v4.0 Compute Offload";
+extern "C" __declspec(dllexport) const char *NAME = "CRCGI v5.0 Compute Offload";
 extern "C" __declspec(dllexport) const char *DESCRIPTION =
-	"Runs CRCGI v4.0 (and any effect with a *.compute.ini manifest) as compute shaders on DirectX 11, DirectX 12, Vulkan and OpenGL 4.3+, "
+	"Runs CRCGI v5.0 (and any effect with a *.compute.ini manifest) as compute shaders on DirectX 11, DirectX 12, Vulkan and OpenGL 4.3+, "
 	"keeps selected shaders out of the effect, and measures its GPU time.";
 
 namespace
@@ -30,7 +30,7 @@ namespace
 
 	// ---- device
 	void on_init_device(device *d) { g->tracker.on_init_device(d); g->compute.on_init_device(d); }
-	void on_destroy_device(device *d) { g->ui.polarity().on_destroy_device(d); g->compute.on_destroy_device(d); g->tracker.on_destroy_device(d); }
+	void on_destroy_device(device *d) { g->ui.polarity().on_destroy_device(d); g->ui.depth_setup().on_destroy_device(d); g->compute.on_destroy_device(d); g->tracker.on_destroy_device(d); }
 	void on_init_command_list(command_list *c) { g->tracker.on_init_command_list(c); }
 	void on_destroy_command_list(command_list *c) { g->tracker.on_destroy_command_list(c); }
 	void on_init_pipeline(device *d, pipeline_layout, uint32_t count, const pipeline_subobject *subs, pipeline p) { g->tracker.on_init_pipeline(d, count, subs, p); }
@@ -65,13 +65,14 @@ namespace
 	// ---- effect runtime
 	void on_init_runtime(effect_runtime *r) { g->compute.on_init_runtime(r); }
 	void on_destroy_runtime(effect_runtime *r) { g->compute.on_destroy_runtime(r); }
-	void on_reloaded_effects(effect_runtime *r) { g->compute.on_reloaded_effects(r); }
+	void on_reloaded_effects(effect_runtime *r) { g->compute.on_reloaded_effects(r); g->ui.polarity().reset(); }
 	void on_begin_effects(effect_runtime *r, command_list *c, resource_view rtv, resource_view) { g->compute.on_begin_effects(r, c, rtv); }
 	void on_render_technique(effect_runtime *r, effect_technique t, command_list *c, resource_view rtv, resource_view) { g->compute.on_render_technique(r, t, c, rtv); }
 	void on_finish_effects(effect_runtime *r, command_list *c, resource_view, resource_view)
 	{
 		g->compute.on_finish_effects(r, c);
-		g->ui.polarity().on_finish_effects(r, c, crcgi::kEffectFile, "CRCGIV40_Lum");
+		g->ui.polarity().on_finish_effects(r, c, crcgi::kEffectFile, "CRCGIV50_Lum");
+		g->ui.depth_setup().on_finish_effects(r, c, g->compute.texture_view(crcgi::kDepthTexture));
 	}
 	void on_reshade_present(effect_runtime *) { g->tracker.end_effects_frame(); }
 	void on_overlay(effect_runtime *r) { g->ui.draw(r); }

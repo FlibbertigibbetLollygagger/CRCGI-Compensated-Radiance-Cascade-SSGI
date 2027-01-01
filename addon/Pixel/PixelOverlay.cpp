@@ -1,9 +1,11 @@
-// CRCGI v4.0 Pixel add-on: overlay (see PixelOverlay.hpp).
+// CRCGI v5.0 Pixel add-on: overlay (see PixelOverlay.hpp).
 #include "PixelOverlay.hpp"
+#include "../Core/EffectDefinitions.hpp"
 #include "../UI/Widgets.hpp"
 
 #include <algorithm>
 #include <cstdio>
+#include <cstdlib>
 
 using namespace reshade::api;
 
@@ -15,38 +17,27 @@ namespace crcgi
 
 	void PixelOverlay::set_context(const std::filesystem::path &addon_dir, const std::string &executable)
 	{
-		_addon_dir = addon_dir;
-		_executable = executable;
-		_profile_path = profile_path(addon_dir, executable);
+		_presets.set_context(addon_dir, executable);
+		_profile_files.set_folder(profile_folder(addon_dir), list_profiles);
+		_profile_path = remembered_profile(addon_dir, executable);
+		_profile_files.choose(_profile_path);
 		std::error_code ec;
 		if (std::filesystem::exists(_profile_path, ec))
-		{
-			UIProfile p;
-			std::string err;
-			if (load_profile(_profile_path, p, err))
-			{
-				_profile = p;
-				ExclusionSet set = p.set;
-				set.pixel.insert(set.fog.begin(), set.fog.end());
-				set.fog.clear();
-				_tracker.set_exclusions(set);
-				_message = "Loaded " + utf8(_profile_path.filename()) + " (" + std::to_string(set.pixel.size() + set.vertex.size()) + " shaders).";
-			}
-			else
-			{
-				_message = err;
-				_message_error = true;
-			}
-		}
-		_profile.executable = executable;
-		if (_profile.game.empty())
-			_profile.game = utf8(path_from_utf8(executable).stem());
+			load_profile_now(false);
+	}
+
+	void PixelOverlay::apply_profile(const UIProfile &p)
+	{
+		_profile = p;
+		ExclusionSet set = p.set;
+		set.pixel.insert(set.fog.begin(), set.fog.end());
+		set.fog.clear();
+		_tracker.set_exclusions(set);
 	}
 
 	UIProfile PixelOverlay::current_profile() const
 	{
 		UIProfile p = _profile;                        // translucent layers and the compute add-on's settings are kept as they were in the file
-		p.executable = _executable;
 		const ExclusionSet set = _tracker.exclusions();
 		p.set.pixel = set.pixel;
 		p.set.vertex = set.vertex;
@@ -61,19 +52,37 @@ namespace crcgi
 
 	void PixelOverlay::save_profile_now()
 	{
-		std::string err;
+		const std::filesystem::path file = _profile_files.chosen();
 		const UIProfile p = current_profile();
-		if (save_profile(_profile_path, p, err))
+		_message_error = !save_profile(file, p, _message);
+		if (_message_error)
+			return;
+		_profile = p;
+		_profile_path = file;
+		_profile_files.refresh();
+		remember_profile(_profile_files.folder(), file);
+		_message = "Saved " + utf8(file);
+	}
+
+	void PixelOverlay::load_profile_now(bool merge)
+	{
+		const std::filesystem::path file = _profile_files.chosen();
+		UIProfile p;
+		_message_error = !load_profile(file, p, _message);
+		if (_message_error)
+			return;
+		if (merge)
 		{
-			_profile = p;
-			_message = "Saved " + utf8(_profile_path);
-			_message_error = false;
+			UIProfile merged = current_profile();
+			const size_t added = merge_profile(merged, p);
+			apply_profile(merged);
+			_message = "Merged " + std::to_string(added) + " shaders from " + utf8(file.filename()) + " (Save keeps them)";
+			return;
 		}
-		else
-		{
-			_message = err;
-			_message_error = true;
-		}
+		apply_profile(p);
+		_profile_path = file;
+		remember_profile(_profile_files.folder(), file);
+		_message = "Loaded " + utf8(file.filename()) + " (" + std::to_string(p.set.pixel.size() + p.set.vertex.size() + p.set.fog.size()) + " shaders).";
 	}
 
 	std::vector<EffectTarget> PixelOverlay::loaded_targets(effect_runtime *runtime) const
@@ -209,36 +218,26 @@ namespace crcgi
 		}
 
 		ImGui::Separator();
-		ImGui::TextWrapped("Profile: %s", utf8(_profile_path).c_str());
-		if (ImGui::Button("Save"))
+		ImGui::TextUnformatted("Shader exclusion presets");
+		help("Every profile is one .ini file in CRCGI_UI_Profiles next to the add-on. Files copied into that folder show up in the list; files "
+		     "of another kind are not listed. The profile loaded or saved last is loaded again when the game starts.");
+		ImGui::TextDisabled("In use: %s", utf8(_profile_path.filename()).c_str());
+		_profile_files.draw("profiles");
+		ImGui::BeginDisabled(_profile_files.chosen().empty());
+		if (ImGui::Button("Load##profile"))
+			load_profile_now(false);
+		ImGui::SameLine();
+		if (ImGui::Button("Merge##profile"))
+			load_profile_now(true);
+		ImGui::SameLine();
+		if (ImGui::Button("Save##profile"))
 			save_profile_now();
-		help("Save the current list in the shared game profile. Copy this INI to share your exclusions.");
+		ImGui::EndDisabled();
 		ImGui::SameLine();
-		if (ImGui::Button("Copy profile path"))
-			ImGui::SetClipboardText(utf8(_profile_path).c_str());
-		ImGui::InputTextWithHint("##import_profile", "Path to a shared profile (.ini)", _import_path, sizeof(_import_path));
-		ImGui::SameLine();
-		if (ImGui::Button("Merge"))
-		{
-			UIProfile incoming;
-			std::string err;
-			if (load_profile(path_from_utf8(clean_path_text(_import_path)), incoming, err))
-			{
-				_profile = current_profile();
-				const auto count = merge_profile(_profile, incoming);
-				ExclusionSet merged = _profile.set;
-				merged.pixel.insert(merged.fog.begin(), merged.fog.end());
-				merged.fog.clear();
-				_tracker.set_exclusions(merged);
-				_message = "Added " + std::to_string(count) + " shaders. Select Save to keep the merged list.";
-				_message_error = false;
-			}
-			else
-			{
-				_message = err;
-				_message_error = true;
-			}
-		}
+		if (ImGui::Button("Copy folder path##profile"))
+			ImGui::SetClipboardText(utf8(_profile_files.folder()).c_str());
+		help("Load: the file above replaces the exclusions (unsaved changes are dropped). Merge: its shaders are added to yours, and labels "
+		     "you already have stay. Save: writes the exclusions to the file above.");
 		if (!_message.empty())
 		{
 			if (_message_error)
@@ -250,14 +249,50 @@ namespace crcgi
 
 	void PixelOverlay::tab_optimization(effect_runtime *runtime)
 	{
-		_polarity.draw(runtime, kPixelEffectFile);
+		_polarity.draw();
 		const std::vector<EffectTarget> targets = loaded_targets(runtime);
 		if (targets.empty())
 		{
-			ImGui::TextDisabled("Neither CRCGI_v4_0_PixelShader.fx nor CTAO.fx is loaded.");
+			ImGui::TextDisabled("Neither CRCGI_Pixel.fx nor CTAO.fx is loaded.");
 			return;
 		}
-		quality_settings_panel(runtime, targets, "Effects compiled before for a tier's resolutions come from ReShade's effect cache.");
+		std::function<void()> depth_setup;                 // reads CRCGI_Pixel.fx's depth; CTAO.fx follows it
+		if (std::string_view(targets.front().file) == kPixelEffectFile)
+			depth_setup = [&]() {
+				std::vector<const char *> files;
+				for (const EffectTarget &t : targets)
+					files.push_back(t.file);
+				_depth_setup.draw(runtime, files);
+			};
+		// GI Checkerboarding is a preprocessor definition here (the compute add-on switches it without a reload).
+		const char *const effect = targets.front().file;
+		GICheckerboardSetter set_checkerboard;
+		int checkerboard = -1;                             // CTAO.fx alone: no GI
+		if (targets.front().has_secondary)
+		{
+			std::string value;
+			checkerboard = !effective_definition(runtime, effect, "CRCGI_GI_CHECKERBOARD", value) || std::atoi(value.c_str()) != 0;
+			set_checkerboard = [runtime, effect, checkerboard](bool on) {
+				if (on == (checkerboard != 0))
+					return;
+				runtime->set_preprocessor_definition_for_effect(effect, "CRCGI_GI_CHECKERBOARD", on ? "1" : "0");
+				runtime->save_current_preset();
+				runtime->reload_effect_next_frame(effect);
+			};
+		}
+		quality_settings_panel(runtime, targets, "Effects compiled before for a tier's resolutions come from ReShade's effect cache.", depth_setup,
+			set_checkerboard, checkerboard);
+		if (targets.front().has_secondary)
+		{
+			bool on = checkerboard != 0;
+			if (ImGui::Checkbox("GI Checkerboarding", &on))
+				set_checkerboard(on);
+			help("GI only: the probes of cascade 3 and up that have valid reprojected history trace every other frame, in a "
+			     "checkerboard, and reuse their history in between. Less GPU time in the far cascades; their light reacts a frame later. "
+			     "Changing it reloads the effect (CRCGI_GI_CHECKERBOARD).");
+			if (ImGui::CollapsingHeader("Optimization presets", ImGuiTreeNodeFlags_DefaultOpen))
+				_presets.draw(runtime, targets.front(), {}, set_checkerboard, checkerboard);
+		}
 	}
 
 	void PixelOverlay::tab_nerds(effect_runtime *runtime)
@@ -275,7 +310,7 @@ namespace crcgi
 				size_t size = sizeof(name);
 				rt->get_texture_variable_name(v, name, &size);
 				const std::string n = name;
-				if (n.rfind("CRCGIV40_", 0) == 0 || n.rfind("CTAO_", 0) == 0)
+				if (n.rfind("CRCGIV50_", 0) == 0 || n.rfind("CTAO_", 0) == 0)
 					_textures.push_back({ t.file, n, v });
 			});
 		}

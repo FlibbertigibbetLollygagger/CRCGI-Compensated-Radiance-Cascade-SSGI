@@ -193,80 +193,26 @@ namespace crcgi
 
 		ImGui::Separator();
 		const bool unsaved = profile_changed();
-		ImGui::TextWrapped("Profile: %s", utf8(_profile_path).c_str());
-		if (unsaved)
-			ImGui::TextColored(ImVec4(1.0f, 0.7f, 0.25f, 1.0f), "Unsaved changes: Save keeps them for the next start of the game.");
-		if (ImGui::Button(unsaved ? "Save *" : "Save"))
+		ImGui::TextUnformatted("Shader exclusion presets");
+		help("Every profile is one .ini file in CRCGI_UI_Profiles next to the add-on. Files copied into that folder show up in the list; files "
+		     "of another kind are not listed. The profile loaded or saved last is loaded again when the game starts.");
+		ImGui::TextDisabled("In use: %s%s", utf8(_profile_path.filename()).c_str(), unsaved ? " (changed, not saved)" : "");
+		_profile_files.draw("profiles");
+		ImGui::BeginDisabled(_profile_files.chosen().empty());
+		if (ImGui::Button("Load##profile"))
+			load_profile_now(false);
+		ImGui::SameLine();
+		if (ImGui::Button("Merge##profile"))
+			load_profile_now(true);
+		ImGui::SameLine();
+		if (ImGui::Button(unsaved ? "Save *##profile" : "Save##profile"))
 			save_profile_now();
+		ImGui::EndDisabled();
 		ImGui::SameLine();
-		if (ImGui::Button("Export"))
-		{
-			// A copy with the date, for sharing; its path goes to the clipboard.
-			std::string stamp = now_text();
-			std::replace(stamp.begin(), stamp.end(), ':', '-');
-			std::replace(stamp.begin(), stamp.end(), ' ', '_');
-			const std::filesystem::path out = _profile_path.parent_path() / "Exports" /
-				path_from_utf8(utf8(_profile_path.stem()) + "_" + stamp + ".ini");
-			std::string err;
-			if (save_profile(out, current_profile(), err))
-			{
-				ImGui::SetClipboardText(utf8(out).c_str());
-				_message = "Exported to " + utf8(out) + " (path copied to the clipboard)";
-				_message_error = false;
-			}
-			else
-			{
-				_message = err;
-				_message_error = true;
-			}
-		}
-		ImGui::SameLine();
-		if (ImGui::Button("Reload"))
-		{
-			UIProfile p;
-			std::string err;
-			if (load_profile(_profile_path, p, err))
-			{
-				apply_profile(p);
-				_saved = p;
-				_message = "Reloaded " + utf8(_profile_path.filename()) + (unsaved ? " (the unsaved changes were dropped)" : "");
-				_message_error = false;
-			}
-			else
-			{
-				_message = err;
-				_message_error = true;
-			}
-		}
-		help("Save: this game's profile, loaded at every start. Export: a dated copy in Exports\\ for sharing (its path is copied to the "
-		     "clipboard). Reload: the saved profile again, dropping unsaved changes.");
-		ImGui::SetNextItemWidth(-220.0f);
-		ImGui::InputTextWithHint("##import", "path of a shared profile (.ini)", _import_path, sizeof(_import_path));
-		ImGui::SameLine();
-		if (ImGui::Button("Paste##import"))
-			paste_into(_import_path, sizeof(_import_path));
-		ImGui::SameLine();
-		if (ImGui::Button("Import / Merge"))
-		{
-			UIProfile p;
-			std::string err;
-			const std::string path = clean_path_text(_import_path);
-			if (load_profile(path_from_utf8(path), p, err))
-			{
-				UIProfile cur = current_profile();
-				const size_t added = merge_profile(cur, p);
-				_tracker.set_exclusions(cur.set);
-				_message = "Merged " + std::to_string(added) + " shaders from " + path + " (Save keeps them)";
-				_message_error = false;
-			}
-			else
-			{
-				_message = err;
-				_message_error = true;
-			}
-		}
-		help("Its shaders are added to this game's exclusions; labels you already have stay. Quotes around a pasted path (Windows' "
-		     "Copy as path) are fine.");
+		if (ImGui::Button("Copy folder path##profile"))
+			ImGui::SetClipboardText(utf8(_profile_files.folder()).c_str());
+		help("Load: the file above replaces the exclusions (unsaved changes are dropped). Merge: its shaders are added to yours, and labels "
+		     "you already have stay. Save: writes the exclusions to the file above.");
 		if (!_message.empty())
 		{
 			if (_message_error)
@@ -302,7 +248,7 @@ namespace crcgi
 		{
 			const std::string why = _compute.why_not_running();
 			if (!why.empty())
-				ImGui::TextColored(ImVec4(1.0f, 0.7f, 0.25f, 1.0f), "No preview: CRCGI v4.0 does not run: %s", why.c_str());
+				ImGui::TextColored(ImVec4(1.0f, 0.7f, 0.25f, 1.0f), "No preview: CRCGI v5.0 does not run: %s", why.c_str());
 			else
 				ImGui::TextWrapped("No preview yet (it is made in the next frames).");
 			copy_report_button();
@@ -328,7 +274,7 @@ namespace crcgi
 		if (!p.valid)
 		{
 			const std::string why = _compute.why_not_running();
-			ImGui::TextDisabled("No capture: %s", why.empty() ? "not made yet" : ("CRCGI v4.0 does not run: " + why).c_str());
+			ImGui::TextDisabled("No capture: %s", why.empty() ? "not made yet" : ("CRCGI v5.0 does not run: " + why).c_str());
 			return;
 		}
 		if (p.shader_in_render_pass)

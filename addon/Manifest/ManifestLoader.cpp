@@ -6,6 +6,8 @@
 #include <cstring>
 #include <limits>
 #include <fstream>
+#include <iomanip>
+#include <locale>
 #include <set>
 #include <sstream>
 
@@ -128,6 +130,55 @@ namespace crcgi
 			out.fields.push_back(f);
 		}
 		out.size = std::max(16u, align_up(offset, 16));
+		return true;
+	}
+
+	bool build_in_settings(const std::string &source, const ConstantLayout &layout, const std::vector<uint8_t> &settings, std::string &out, std::string &error)
+	{
+		const size_t begin = source.find("cbuffer CRCGI_Settings");
+		const size_t end = begin == std::string::npos ? begin : source.find("};", begin);
+		if (end == std::string::npos || settings.size() < layout.size)
+		{
+			error = "the kernel source has no settings buffer to replace";
+			return false;
+		}
+		std::string text;
+		for (const ConstantField &f : layout.fields)
+		{
+			const std::string type = std::string(f.base == 'b' ? "bool" : f.base == 'i' ? "int" : f.base == 'u' ? "uint" : "float") +
+				(f.components > 1 ? std::to_string(f.components) : std::string());
+			std::string values;
+			for (uint32_t c = 0; c < f.components; ++c)
+			{
+				const uint8_t *at = settings.data() + f.offset + 4 * c;
+				if (c != 0)
+					values += ", ";
+				if (f.base == 'f')
+				{
+					float v = 0.0f;
+					std::memcpy(&v, at, 4);
+					if (!std::isfinite(v))
+					{
+						error = f.name + " is not a finite number";
+						return false;
+					}
+					// Nine digits give back exactly this float; the C locale's point whatever the game set.
+					std::ostringstream number;
+					number.imbue(std::locale::classic());
+					number << std::scientific << std::setprecision(8) << v;
+					values += number.str();
+				}
+				else
+				{
+					int32_t v = 0;
+					std::memcpy(&v, at, 4);
+					values += f.base == 'b' ? (v != 0 ? "true" : "false") : f.base == 'u' ? std::to_string(static_cast<uint32_t>(v)) + "u" :
+						v == INT32_MIN ? std::string("(-2147483647 - 1)") : std::to_string(v);
+				}
+			}
+			text += "static const " + type + " " + f.name + " = " + (f.components > 1 ? type + "(" + values + ")" : values) + ";\n";
+		}
+		out = source.substr(0, begin) + text + source.substr(end + 2);
 		return true;
 	}
 

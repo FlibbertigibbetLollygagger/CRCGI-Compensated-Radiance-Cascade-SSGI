@@ -84,7 +84,7 @@ Tonemapper conversion and AO are provided as standalone effects. Don't use them 
 
 The menu shows the basic settings. Navigate to the Add-on's For Nerds tab to enable advanced and expert controls. For Pixel Shader version, use preprocessor definitions.
 
-A master slider at 0 turns its part off completely. **GI Intensity** at 0 skips all the lighting work, and **Shadow Amount** at 0 skips all the shadowing. With both at 0, CRCGI does nothing but the tonemapper conversion and costs almost nothing. 
+A master slider at 0 turns its part off completely. **GI Intensity** at 0 skips all the lighting work, and **Occlusion Amount** at 0 skips all the shadowing. With both at 0, CRCGI does nothing but the tonemapper conversion and costs almost nothing. 
 
 The full technical description of the pipeline, every setting and every optimization is in [Docs/documentation.md](Docs/documentation.md). Integrating the add-on, or porting your own effect to it, is covered in [Docs/integration.md](Docs/integration.md).
 

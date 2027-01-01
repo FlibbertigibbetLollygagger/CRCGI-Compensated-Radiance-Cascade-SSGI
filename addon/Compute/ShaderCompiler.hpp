@@ -48,14 +48,16 @@ namespace crcgi
 		// Compiles every kernel (in parallel). 'defines' are the resolved manifest's; the target's own are added here. 'layout' is the
 		// settings buffer the add-on packs: the compiled offsets are checked against it, so a mismatch is an error, never wrong values.
 		static unsigned compile_workers(size_t kernel_count);   // kernels compiled at once (address space, memory, cores)
-		// 'max_workers' 0 = compile_workers(); 'cancel' (optional) stops it between kernels (a background precompile).
+		// 'max_workers' 0 = compile_workers(); 'cancel' (optional) stops it between kernels (a background compile, run at a lower
+		// thread priority). 'cache_folder' (optional): a folder of the cache for kernels that go out of date (settings built in); only the
+		// newest files are kept there. A kernel that fails is left without code; the others are still returned.
 		bool compile_all(const std::string &source, const std::string &source_name, const std::vector<std::pair<std::string, std::string>> &defines,
 			const std::vector<KernelRequest> &kernels, const ConstantLayout &layout, std::vector<CompiledKernel> &out, std::string &log,
-			unsigned max_workers = 0, const std::atomic<bool> *cancel = nullptr) const;
+			unsigned max_workers = 0, const std::atomic<bool> *cancel = nullptr, const std::string &cache_folder = {}) const;
 
 	private:
 		bool compile_one(const std::string &source, const std::string &source_name, const std::vector<std::pair<std::string, std::string>> &defines,
-			const KernelRequest &k, const ConstantLayout &layout, bool check_layout, CompiledKernel &out, std::string &log) const;
+			const KernelRequest &k, const ConstantLayout &layout, bool check_layout, const std::string &cache_folder, CompiledKernel &out, std::string &log) const;
 		bool compile_dxbc(const std::string &source, const std::string &name, const std::string &entry,
 			const std::vector<std::pair<std::string, std::string>> &defines, const ConstantLayout &layout, bool check_layout, std::vector<uint8_t> &code, std::string &log) const;
 		bool compile_dxil(const std::string &source, const std::string &name, const std::string &entry,

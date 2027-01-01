@@ -14,10 +14,12 @@
 #include "../addon/UIExclusion/ShaderTracker.hpp"
 #include "mock/MockReShade.hpp"
 
+#include <chrono>
 #include <cstdio>
 #include <fstream>
 #include <regex>
 #include <sstream>
+#include <thread>
 
 using namespace reshade::api;
 
@@ -95,14 +97,14 @@ namespace
 		Queue queue(dev);
 		Runtime rt(dev, queue);
 		CommandList game(dev, false);
-		const std::string fx = read_file(root / "Compute Shader" / "CRCGI_v4_0.fx");
+		const std::string fx = read_file(root / "Compute Shader" / "CRCGI_Compute.fx");
 		rt.fx_source = fx;
 		if (sc.everything_on)
 			for (const char *name : { "CRCGI_TILE_FLOW", "CRCGI_TILE_ATROUS", "CRCGI_SHARE_PROBE_DATA", "CRCGI_PACK_CASCADES", "CRCGI_TILE_EDGE_AA",
 			                         "CRCGI_FP16" })
-				rt.set_preprocessor_definition_for_effect("CRCGI_v4_0.fx", name, "1");
+				rt.set_preprocessor_definition_for_effect("CRCGI_Compute.fx", name, "1");
 		for (const auto &[name, value] : sc.defines)
-			rt.set_preprocessor_definition_for_effect("CRCGI_v4_0.fx", name.c_str(), value.c_str());
+			rt.set_preprocessor_definition_for_effect("CRCGI_Compute.fx", name.c_str(), value.c_str());
 		rt.uniforms = effect_uniforms(fx, sc.everything_on);
 		for (mock::Runtime::Uniform &u : rt.uniforms)
 			for (const auto &[name, value] : sc.settings)
@@ -125,14 +127,14 @@ namespace
 						u.i[0] = static_cast<int32_t>(value);
 					}
 		}
-		rt.techniques = { { "Other.fx", "Other", true }, { "CRCGI_v4_0.fx", "CRCGI_v4_0", true } };
+		rt.techniques = { { "Other.fx", "Other", true }, { "CRCGI_Compute.fx", "CRCGI", true } };
 
 		// kernel outputs, from the resolved manifest (UAVn.Condition): the mock checks that many u registers per dispatch
 		{
 			crcgi::Manifest m;
 			crcgi::ResolvedManifest r;
 			std::string err;
-			if (!crcgi::load_manifest(root / "Compute Shader" / "CRCGI_v4_0.compute.ini", m, err) ||
+			if (!crcgi::load_manifest(root / "Compute Shader" / "CRCGI_Compute.compute.ini", m, err) ||
 				!crcgi::resolve_manifest(m, read_file(root / "Compute Shader" / m.compute_file), 1280, 720,
 					[&](const std::string &name, std::string &value) {
 						return crcgi::effective_definition(&rt, m.target_fx.c_str(), name.c_str(), value);
@@ -262,7 +264,7 @@ namespace
 			compute.on_begin_effects(&rt, cmd, target);
 			for (size_t t = 0; t < rt.techniques.size(); ++t)
 			{
-				if (rt.techniques[t].name == "CRCGI_v4_0")
+				if (rt.techniques[t].name == "CRCGI")
 				{
 					std::vector<resource_view> reads;
 					for (const char *s : { "CRCGI_DEN_OUT", "CRCGI_UIMASK", "CRCGI_STATUS", "CRCGI_TM", "CRCGI_LUM", "CRCGI_EDGES" })
@@ -370,8 +372,8 @@ namespace
 				dev.log.error("the shader list is not in frame order with the last drawn first");
 			// (the swap chain's color space comes with the present event: without it the kernels stay on SDR)
 			const std::string want = (sc.depth_switching || sc.no_present_event) ? "1" : "3";
-			if (compiled_define("CRCGI_v4_0.hlsl", "BUFFER_COLOR_SPACE") != want)
-				dev.log.error("the kernels were compiled with BUFFER_COLOR_SPACE " + compiled_define("CRCGI_v4_0.hlsl", "BUFFER_COLOR_SPACE") + ", the swap chain's is " + want);
+			if (compiled_define("CRCGI_Compute.hlsl", "BUFFER_COLOR_SPACE") != want)
+				dev.log.error("the kernels were compiled with BUFFER_COLOR_SPACE " + compiled_define("CRCGI_Compute.hlsl", "BUFFER_COLOR_SPACE") + ", the swap chain's is " + want);
 			if (compiled_define("CRCGI_UIPreview.hlsl", "CRCGI_PREVIEW_COLOR_SPACE") != want)
 				dev.log.error("the preview was compiled for color space " + compiled_define("CRCGI_UIPreview.hlsl", "CRCGI_PREVIEW_COLOR_SPACE") + ", the swap chain's is " + want);
 			g_mock_compiled_defines.clear();
@@ -456,11 +458,11 @@ namespace
 		Device dev(api);
 		Queue queue(dev);
 		Runtime rt(dev, queue);
-		const char *fxn = "CRCGI_v4_0.fx";
+		const char *fxn = "CRCGI_Compute.fx";
 		const std::string fx = read_file(root / "Compute Shader" / fxn);
 		rt.fx_source = fx;
 		rt.uniforms = effect_uniforms(fx, false);
-		rt.techniques = { { fxn, "CRCGI_v4_0", true } };
+		rt.techniques = { { fxn, "CRCGI", true } };
 		resource bb = {}, depth_tex = {};
 		dev.create_resource(resource_desc(1280, 720, 1, 1, format::r8g8b8a8_unorm, 1, memory_heap::default_,
 			resource_usage::render_target | resource_usage::copy_source | resource_usage::copy_dest | resource_usage::shader_resource), nullptr, resource_usage::render_target, &bb, nullptr);
@@ -489,8 +491,8 @@ namespace
 			else if (m->effect_width != want_w || m->effect_height != want_h)
 				dev.log.error(std::string(what) + ": effect resolution " + std::to_string(m->effect_width) + " x " + std::to_string(m->effect_height) +
 					", want " + std::to_string(want_w) + " x " + std::to_string(want_h));
-			else if (compiled_define("CRCGI_v4_0.hlsl", "CRCGI_RESOLUTION_DIVISOR") != std::to_string(divisor))
-				dev.log.error(std::string(what) + ": kernels compiled with CRCGI_RESOLUTION_DIVISOR " + compiled_define("CRCGI_v4_0.hlsl", "CRCGI_RESOLUTION_DIVISOR"));
+			else if (compiled_define("CRCGI_Compute.hlsl", "CRCGI_RESOLUTION_DIVISOR") != std::to_string(divisor))
+				dev.log.error(std::string(what) + ": kernels compiled with CRCGI_RESOLUTION_DIVISOR " + compiled_define("CRCGI_Compute.hlsl", "CRCGI_RESOLUTION_DIVISOR"));
 			else if (m->defines_checked < 10)
 				dev.log.error(std::string(what) + ": only " + std::to_string(m->defines_checked) + " definitions checked against the effect");
 			steps += " " + std::to_string(divisor);
@@ -570,10 +572,10 @@ namespace
 		}
 		void start(const std::filesystem::path &root)
 		{
-			const std::string fx = read_file(root / "Compute Shader" / "CRCGI_v4_0.fx");
+			const std::string fx = read_file(root / "Compute Shader" / "CRCGI_Compute.fx");
 			rt.fx_source = fx;
 			rt.uniforms = effect_uniforms(fx, false);
-			rt.techniques = { { "CRCGI_v4_0.fx", "CRCGI_v4_0", true } };
+			rt.techniques = { { "CRCGI_Compute.fx", "CRCGI", true } };
 			compute.set_paths(root / "Compute Shader", std::filesystem::temp_directory_path() / "crcgi_binding_test");
 			tracker.on_init_device(&dev);
 			compute.on_init_device(&dev);
@@ -664,6 +666,63 @@ namespace
 		return g.finish("residency", line);
 	}
 
+	// CPU offload: once the settings rest, the passes run kernels with the settings built in; a changed setting goes back to the normal
+	// kernels in the same frame; switching it off, rebuilding and leaving while it compiles free everything (the mock checks each pipeline).
+	int run_built_in(const std::filesystem::path &root, mock::Api api)
+	{
+		MiniRig g(api);
+		g.screen(1280, 720);
+		g.start(root);
+		const auto running = [&] { return g.status().built_in.find("kernels run with the current settings") != std::string::npos; };
+		const auto wait = [&] {
+			const auto t0 = std::chrono::steady_clock::now();
+			while (!running() && std::chrono::steady_clock::now() - t0 < std::chrono::seconds(20))
+			{
+				g.frame();
+				std::this_thread::sleep_for(std::chrono::milliseconds(5));
+			}
+			return running();
+		};
+		g.frame();
+		if (!g.status().built_in.empty()) g.dev.log.error("built in although it is switched off");
+		const uint32_t normal = g.dev.pipelines_created;
+		for (int f = 0; f < 3; ++f) g.frame();
+		if (g.dev.pipelines_created != normal) g.dev.log.error("kernels were made although it is switched off");
+		g.compute.set_optimization(crcgi::kBuiltInSettings, true);
+		g.frame();
+		if (running()) g.dev.log.error("built in before anything was compiled");
+		if (!wait()) g.dev.log.error("the settings were never built in: " + g.status().built_in);
+		const uint32_t built = g.dev.pipelines_created - normal;
+		if (built < 30) g.dev.log.error("only " + std::to_string(built) + " kernels were built");
+		const uint32_t dispatches = g.dev.dispatches;
+		g.frame();
+		if (g.dev.dispatches == dispatches) g.dev.log.error("nothing ran with the settings built in");
+		g.set("Intensity", 0.7f);
+		g.frame();
+		if (running()) g.dev.log.error("a changed setting did not go back to the normal kernels at once");
+		g.set("Intensity", 0.8f);
+		if (!wait()) g.dev.log.error("the changed settings were never built in: " + g.status().built_in);
+		for (int f = 0; f < 20; ++f) g.frame();               // the replaced kernels are destroyed
+		g.compute.on_reloaded_effects(&g.rt);                  // a rebuild drops them
+		g.frame();
+		if (running() || g.status().state != "running") g.dev.log.error("after a reload: " + g.status().state + ", " + g.status().built_in);
+		if (!wait()) g.dev.log.error("not built in after a reload: " + g.status().built_in);
+		g.compute.set_optimization(crcgi::kBuiltInSettings, false);
+		for (int f = 0; f < 20; ++f) g.frame();
+		if (!g.status().built_in.empty()) g.dev.log.error("still built in after it was switched off");
+		g.compute.set_optimization(crcgi::kBuiltInSettings, true);
+		g.set("Intensity", 0.9f);
+		g.frame();
+		std::this_thread::sleep_for(std::chrono::milliseconds(2050));
+		g.frame();                                             // it starts, and the game leaves
+		size_t alive = 0;
+		const int result = g.finish("settings built in", std::to_string(built) + " kernels");
+		for (const auto &[h, p] : g.dev.pipes) alive += p.alive ? 1 : 0;
+		if (alive != 0)
+			std::printf("    - %zu pipelines were never destroyed\n", alive);
+		return result + (alive != 0 ? 1 : 0);
+	}
+
 	// The common screen sizes (one build each, a few frames), with SDR, scRGB and HDR10 swap chains: the kernels follow the color space.
 	int run_sizes(const std::filesystem::path &root, mock::Api api)
 	{
@@ -689,8 +748,8 @@ namespace
 			const crcgi::ManifestStatus m = g.status();
 			if (m.state != "running")
 				g.dev.log.error(std::to_string(s.w) + " x " + std::to_string(s.h) + ": " + m.state);
-			if (compiled_define("CRCGI_v4_0.hlsl", "BUFFER_COLOR_SPACE") != s.want)
-				g.dev.log.error(std::to_string(s.w) + " x " + std::to_string(s.h) + ": compiled for color space " + compiled_define("CRCGI_v4_0.hlsl", "BUFFER_COLOR_SPACE") + ", want " + s.want);
+			if (compiled_define("CRCGI_Compute.hlsl", "BUFFER_COLOR_SPACE") != s.want)
+				g.dev.log.error(std::to_string(s.w) + " x " + std::to_string(s.h) + ": compiled for color space " + compiled_define("CRCGI_Compute.hlsl", "BUFFER_COLOR_SPACE") + ", want " + s.want);
 			line += (line.empty() ? "" : ", ") + std::to_string(s.w) + "x" + std::to_string(s.h) + " " + std::to_string(m.memory_bytes >> 20) + " MiB";
 		}
 		return g.finish("screen sizes", line);
@@ -707,6 +766,7 @@ int main(int argc, char **argv)
 	{
 		failed += run_residency(root, api);
 		failed += run_sizes(root, api);
+		failed += run_built_in(root, api);
 	}
 	for (const Scenario &sc : { Scenario{ mock::Api::d3d11, false, false, "defaults" }, Scenario{ mock::Api::d3d11, true, false, "everything on" },
 	                            Scenario{ mock::Api::d3d11, false, true, "depth switching" },

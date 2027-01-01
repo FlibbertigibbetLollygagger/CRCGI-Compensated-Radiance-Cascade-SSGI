@@ -22,6 +22,7 @@
 #include <chrono>
 #include <deque>
 #include <map>
+#include <memory>
 #include <unordered_map>
 #include <mutex>
 #include <thread>
@@ -111,6 +112,7 @@ namespace crcgi
 		size_t pass_groups = 0;             // barrier groups last frame (the passes that ran, without Group Independent Passes)
 		std::vector<std::pair<std::string, std::string>> defines;   // the [Preprocessor] values the kernels were built with
 		uint32_t effect_width = 0, effect_height = 0;               // the effect resolution of the last build (RC_HALF_W x RC_HALF_H)
+		std::string built_in;               // the CPU offload of the settings: what it is doing (empty: switched off)
 		size_t defines_checked = 0;         // definitions the effect's technique reported and that matched the add-on's (def_ annotations)
 	};
 
@@ -136,6 +138,8 @@ namespace crcgi
 		void on_render_technique(reshade::api::effect_runtime *runtime, reshade::api::effect_technique technique, reshade::api::command_list *cmd, reshade::api::resource_view rtv);
 		void on_finish_effects(reshade::api::effect_runtime *runtime, reshade::api::command_list *cmd);
 		std::vector<std::string> target_effects() const;      // the .fx files the loaded manifests serve
+		// A texture of the passes by name, as they left it this frame (after on_finish_effects); empty when they did not run.
+		reshade::api::resource_view texture_view(const std::string &name) const;
 
 		// Settings from the overlay.
 		void set_block_ui_emission(bool on) { _block_ui_emission = on; }
@@ -182,7 +186,22 @@ namespace crcgi
 			int current = 0;                           // which of the two is this frame's (history pairs swap)
 			bool generate_mips = false;
 			uint64_t bytes = 0;                        // both halves, while resident
-			uint64_t last_needed = 0;                  // effects frame a running pass last wrote it (or read it, with no writer)
+			uint64_t last_needed = UINT64_MAX;         // effects frame a running pass last wrote it, or read it with no writer (max: never yet)
+		};
+		// CPU offload (kBuiltInSettings): the kernels compiled with one set of settings as constants. Made on a background thread; the
+		// render thread takes it over once 'done'. 'mutex' covers 'cancel' and the pipelines while the thread runs: after a cancel under
+		// it, the thread no longer touches the device.
+		struct SettingsBuild
+		{
+			std::vector<uint8_t> settings;
+			std::vector<CompiledKernel> kernels;
+			std::vector<size_t> pass_of;                   // the pass each kernel belongs to
+			std::vector<reshade::api::pipeline> pipelines;   // one per pass (null: that pass keeps its normal kernel)
+			size_t next = 0;                               // OpenGL: kernels turned into pipelines so far (on the render thread)
+			size_t failed = 0;
+			std::string log;
+			std::mutex mutex;
+			std::atomic<bool> cancel{ false }, done{ false };
 		};
 		struct Instance
 		{
@@ -212,10 +231,17 @@ namespace crcgi
 			reshade::api::effect_texture_variable depth = {};
 			// Direct3D 11 and Vulkan: the settings as last uploaded; an unchanged frame skips the upload and its barriers.
 			std::vector<uint8_t> uploaded_settings;
+			std::shared_ptr<SettingsBuild> building, built;   // settings being built in, and the kernels ready to run
+			std::vector<uint8_t> settings_seen;            // the settings of the last run, and since when they have not changed
+			std::chrono::steady_clock::time_point settings_since;
 			std::vector<char> written_by_some_pass;        // per texture: a pass of this build writes it (else it is input only)
 		};
 
 		void stop_precompile();
+		void update_built_in(Instance &inst);                       // CPU offload, every run after read_settings
+		void start_built_in(Instance &inst);
+		void drop_build(std::shared_ptr<SettingsBuild> &build, bool in_use);
+		void join_built_in();
 		bool api_has_compute() const { return _api != GraphicsApi::unsupported; }
 		void load_manifests(reshade::api::effect_runtime *runtime);
 		// Builds for a picture of this size and format (the back buffer at a reload; the target ReShade renders the effects to in a frame).
@@ -347,6 +373,7 @@ namespace crcgi
 		std::vector<std::pair<uint64_t, std::vector<reshade::api::descriptor_table>>> _retired_tables;   // (frame, tables)
 		struct RetiredTexture { uint64_t frame; reshade::api::resource res[2]; reshade::api::resource_view views[4]; };
 		std::vector<RetiredTexture> _retired_textures;             // freed textures, destroyed kRetireFrames later
+		std::vector<std::pair<uint64_t, std::vector<reshade::api::pipeline>>> _retired_pipelines;   // (frame, replaced kernels with settings built in)
 		uint32_t _width = 0, _height = 0;
 		reshade::api::format _picture_format = reshade::api::format::unknown;
 		bool _status_set = false;
@@ -355,6 +382,8 @@ namespace crcgi
 		std::atomic<bool> _precompile_cancel{ false };
 		mutable std::mutex _precompile_mutex;
 		std::string _precompile_state;
+		std::thread _built_in_thread;
+		std::atomic<bool> _built_in_busy{ false };
 		mutable std::mutex _fog_note_mutex;
 		std::string _fog_note_shown;                           // why the fog layer is not used this frame (empty: used or none chosen)
 

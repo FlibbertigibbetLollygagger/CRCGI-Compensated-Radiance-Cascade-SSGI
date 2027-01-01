@@ -91,6 +91,10 @@ namespace crcgi
 	// HLSL constant buffer packing: each scalar or vector follows the previous one unless it would cross a 16-byte boundary.
 	bool layout_constants(const std::vector<ManifestUniform> &uniforms, ConstantLayout &out, std::string &error);
 
+	// The kernel source with the settings buffer replaced by constants holding the values in 'settings' (packed as 'layout'): the compiler
+	// then does all the maths that depends on settings alone. False (and 'error') when a value cannot be written as a constant.
+	bool build_in_settings(const std::string &source, const ConstantLayout &layout, const std::vector<uint8_t> &settings, std::string &out, std::string &error);
+
 	bool pack_preset_constants(const std::filesystem::path &preset, const Manifest &manifest,
 		const ConstantLayout &layout, std::vector<uint8_t> &settings, std::string &error);
 

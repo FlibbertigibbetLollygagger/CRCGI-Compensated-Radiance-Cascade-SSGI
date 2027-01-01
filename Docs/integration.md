@@ -52,10 +52,10 @@ Compiled kernels are cached on disk (`%TEMP%\CRCGI_ComputeCache`, or `CRCGI_Comp
 
 ### Add-on features
 
-Load one add-on matching the game architecture. The required compute module is `CRCGI_v4_0_Compute.addon64` or `.addon32`. The optional pixel module is `CRCGI_v4_0_Pixel.addon64` or `.addon32`. Both provide Shader Exclusion, Optimization Helper and For Nerds.
+Load one add-on matching the game architecture. Both need ReShade 6.9 or later (add-on API 21). The required compute module is `CRCGI_Addon.addon64` or `.addon32`. The optional pixel module is `CRCGI_Pixel_Addon.addon64` or `.addon32`. Both provide Shader Exclusion, Optimization Helper and For Nerds.
 
-- Compute dispatches the manifest for `CRCGI_v4_0.fx`. It adds diagnostics, per-pass inspection, timings, optimization presets and the depth orientation check.
-- Pixel controls `CRCGI_v4_0_PixelShader.fx` and, if installed, `Standalone Bits/CTAO.fx`. It enumerates `CRCGIV40_*` and `CTAO_*` textures. The depth check needs the main effect. Pixel effects remain usable without the module.
+- Compute dispatches the manifest for `CRCGI_Compute.fx`. It adds diagnostics, per-pass inspection, timings, optimization presets and the depth orientation check.
+- Pixel controls `CRCGI_Pixel.fx` and, if installed, `Standalone Bits/CTAO.fx`. It enumerates `CRCGIV50_*` and `CTAO_*` textures. The depth check needs the main effect. Pixel effects remain usable without the module.
 - Both builds use a single exclusion list. The pixel add-on attempts to run effects before the first matching on-screen draw outside a render pass. If this is impossible, review the status line and draw order.
 
 ## 2. A frame, step by step

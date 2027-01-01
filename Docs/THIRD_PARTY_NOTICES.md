@@ -1,7 +1,7 @@
 # Third-party notices
 
-The CRCGI v4.0 add-ons, the compute add-on (`Compute Shader/CRCGI_v4_0_Compute.addon64`, `.addon32`) and the pixel add-on
-(`Pixel Shaders/CRCGI_v4_0_Pixel.addon64`, `.addon32`), contain code from the projects below. Their licences follow, as their authors ship them. CRCGI's own licence is in `LICENSE`.
+The CRCGI v5.0 add-ons, the compute add-on (`Compute Shader/CRCGI_Addon.addon64`, `.addon32`) and the pixel add-on
+(`Pixel Shaders/CRCGI_Pixel_Addon.addon64`, `.addon32`), contain code from the projects below. Their licences follow, as their authors ship them. CRCGI's own licence is in `LICENSE`.
 
 | Project | Version | Used for | Licence |
 |---|---|---|---|

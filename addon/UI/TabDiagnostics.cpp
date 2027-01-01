@@ -14,17 +14,17 @@ namespace crcgi
 		ImGui::SameLine();
 		ImGui::TextUnformatted(_compute.compute_mode());
 		ImGui::TextWrapped("%s", _compute.api_description().c_str());
-		_polarity.draw(runtime, kEffectFile);
+		_polarity.draw();
 		ImGui::Text("Kernels: %s", _compute.compiler_description().c_str());
 		{
 			const std::string why = _compute.why_not_running();
 			const uint64_t ago = _compute.frames_since_run();
 			if (why.empty() && ago <= 2)
-				ImGui::TextColored(ImVec4(0.4f, 0.9f, 0.5f, 1.0f), "CRCGI v4.0 runs.");
+				ImGui::TextColored(ImVec4(0.4f, 0.9f, 0.5f, 1.0f), "CRCGI v5.0 runs.");
 			else if (!why.empty())
-				ImGui::TextColored(ImVec4(1.0f, 0.7f, 0.25f, 1.0f), "CRCGI v4.0 does not run: %s", why.c_str());
+				ImGui::TextColored(ImVec4(1.0f, 0.7f, 0.25f, 1.0f), "CRCGI v5.0 does not run: %s", why.c_str());
 			else
-				ImGui::TextColored(ImVec4(1.0f, 0.7f, 0.25f, 1.0f), "CRCGI v4.0 has not run for %s renders.", ago == UINT64_MAX ? "any" : std::to_string(ago).c_str());
+				ImGui::TextColored(ImVec4(1.0f, 0.7f, 0.25f, 1.0f), "CRCGI v5.0 has not run for %s renders.", ago == UINT64_MAX ? "any" : std::to_string(ago).c_str());
 			ImGui::SameLine();
 			copy_report_button();
 		}

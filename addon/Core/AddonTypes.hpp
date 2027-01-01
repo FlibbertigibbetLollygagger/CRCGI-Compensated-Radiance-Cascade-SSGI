@@ -11,12 +11,15 @@
 
 namespace crcgi
 {
-	inline constexpr const char *kAddonName = "CRCGI v4.0 Compute Offload";
-	inline constexpr const char *kAddonVersion = "v4.0";
+	inline constexpr const char *kAddonName = "CRCGI v5.0 Compute Offload";
+	inline constexpr const char *kAddonVersion = "v5.0";
 #ifndef CRCGI_RESHADE_REVISION
 #define CRCGI_RESHADE_REVISION "unknown"                // set by the build (the ReShade checkout's commit)
 #endif
-	inline constexpr const char *kOverlayTitle = "CRCGI v4.0 - Compute Offload & Shader Exclusion";
+	inline constexpr const char *kOverlayTitle = "CRCGI v5.0 - Compute Offload & Shader Exclusion";
+
+	// The effect's linear depth (R32F, effect resolution), which Automatic Depth Setup reads back.
+	inline constexpr const char *kDepthTexture = "CRCGIV50_GeoZ";
 
 	// Graphics API of the game, as the add-on sees it (device->get_api()).
 	enum class GraphicsApi : uint8_t
@@ -101,7 +104,7 @@ namespace crcgi
 		return kTexFormats[2];
 	}
 
-	// Register layout of every kernel (CRCGI_v4_0.hlsl and any other manifest's compute file). Direct3D uses the registers. Vulkan
+	// Register layout of every kernel (CRCGI_Compute.hlsl and any other manifest's compute file). Direct3D uses the registers. Vulkan
 	// uses two descriptor sets, one per pipeline layout parameter: set 0 holds the constants, textures and outputs at the bindings below
 	// (glslang shifts each register class by its base), set 1 the samplers (register(sN, space1) in SPIR-V builds).
 	inline constexpr uint32_t kEngineConstantsRegister = 0;    // b0
@@ -178,8 +181,9 @@ namespace crcgi
 
 	// Engine values every kernel gets in b0 (cbuffer CRCGI_Engine).
 	inline constexpr uint32_t kGICheckerboarding = 1u;
-	// Bit 2 (2u) was the v3.3 shadow checkerboarding; the v4.0 occlusion has no ray subsets to alternate, so it is unused.
+	// Bit 2 (2u) was the v3.3 shadow checkerboarding; the v5.0 occlusion has no ray subsets to alternate, so it is unused.
 	inline constexpr uint32_t kGroupPasses = 4u;               // one barrier per group of independent passes (always on)
+	inline constexpr uint32_t kBuiltInSettings = 8u;           // CPU offload: kernels with the current settings built in (add-on only)
 	inline constexpr uint32_t kDefaultOptimizations = kGICheckerboarding | kGroupPasses;
 
 	struct EngineConstants

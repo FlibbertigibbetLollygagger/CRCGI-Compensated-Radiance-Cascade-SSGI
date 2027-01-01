@@ -316,7 +316,8 @@ namespace crcgi
 				}
 				if (_error.empty())
 					_error = t.kind == Token::end ? "unexpected end of expression" : "unexpected '" + std::string(t.text) + "'";
-				++_i;
+				if (t.kind != Token::end)      // the end token stays: everything after reads it, not past the list
+					++_i;
 				return ExprValue::from_int(0);
 			}
 		};

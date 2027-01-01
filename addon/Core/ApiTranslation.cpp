@@ -121,7 +121,7 @@ namespace crcgi
 				(compute_available ? "" : " For compute, install ReShade for Vulkan so it hooks DXVK's Vulkan device.");
 		if (compute_available)
 			return "The game uses " + t.game_api + "; ReShade sees " + reshade_api + ".";
-		return "The game uses " + t.game_api + " natively, which has no compute in ReShade. To run CRCGI v4.0, put DXVK's " +
+		return "The game uses " + t.game_api + " natively, which has no compute in ReShade. To run CRCGI v5.0, put DXVK's " +
 			"libraries next to the game and install ReShade for Vulkan (or use CRCGI v2.2, which needs no add-on).";
 	}
 }

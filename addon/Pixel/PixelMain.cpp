@@ -1,8 +1,9 @@
-// CRCGI v4.0 Pixel add-on: the entry points and ReShade events of the optional add-on for the pixel-shader effects
-// (CRCGI_v4_0_PixelShader.fx and CTAO.fx). It needs no compute support, so it runs wherever ReShade does, DXVK, Wine and Proton included:
+// CRCGI v5.0 Pixel add-on: the entry points and ReShade events of the optional add-on for the pixel-shader effects
+// (CRCGI_Pixel.fx and CTAO.fx). It needs no compute support, so it runs wherever ReShade does, DXVK, Wine and Proton included:
 //   UIExclusion/ShaderTracker  shader hashes and the frame order of the game's draws; renders the effects right before the first UI draw
 //   Pixel/PixelOverlay         the overlay
 //   Core/DepthPolarity         the depth buffer orientation check
+//   Core/DepthSetup            Automatic Depth Setup
 #include "../Core/Paths.hpp"
 #include "PixelOverlay.hpp"
 
@@ -16,9 +17,9 @@
 
 using namespace reshade::api;
 
-extern "C" __declspec(dllexport) const char *NAME = "CRCGI v4.0 Pixel";
+extern "C" __declspec(dllexport) const char *NAME = "CRCGI v5.0 Pixel";
 extern "C" __declspec(dllexport) const char *DESCRIPTION =
-	"Optional tools for the CRCGI v4.0 pixel-shader effects and CTAO: shader exclusion, Quality Presets and the For Nerds texture view. "
+	"Optional tools for the CRCGI v5.0 pixel-shader effects and CTAO: shader exclusion, Quality Presets and the For Nerds texture view. "
 	"The effects work without it.";
 
 namespace
@@ -44,7 +45,7 @@ namespace
 	}
 
 	void on_init_device(device *d) { g->tracker.on_init_device(d); }
-	void on_destroy_device(device *d) { g->ui.polarity().on_destroy_device(d); g->tracker.on_destroy_device(d); }
+	void on_destroy_device(device *d) { g->ui.polarity().on_destroy_device(d); g->ui.depth_setup().on_destroy_device(d); g->tracker.on_destroy_device(d); }
 	void on_init_command_list(command_list *c) { g->tracker.on_init_command_list(c); }
 	void on_destroy_command_list(command_list *c) { g->tracker.on_destroy_command_list(c); }
 	void on_init_pipeline(device *d, pipeline_layout, uint32_t count, const pipeline_subobject *subs, pipeline p) { g->tracker.on_init_pipeline(d, count, subs, p); }
@@ -81,8 +82,15 @@ namespace
 	void on_finish_effects(effect_runtime *r, command_list *c, resource_view, resource_view)
 	{
 		if (r == g->runtime)
-			g->ui.polarity().on_finish_effects(r, c, crcgi::kPixelEffectFile, "CRCGIV40_Lum");
+		{
+			g->ui.polarity().on_finish_effects(r, c, crcgi::kPixelEffectFile, "CRCGIV50_Lum");
+			resource_view depth = {}, depth_srgb = {};
+			if (const effect_texture_variable v = r->find_texture_variable(crcgi::kPixelEffectFile, crcgi::kDepthTexture); v.handle != 0)
+				r->get_texture_binding(v, &depth, &depth_srgb);
+			g->ui.depth_setup().on_finish_effects(r, c, depth);
+		}
 	}
+	void on_reloaded_effects(effect_runtime *) { g->ui.polarity().reset(); }
 	void on_reshade_present(effect_runtime *r)
 	{
 		if (r != g->runtime)
@@ -101,6 +109,7 @@ namespace
 		reshade::unregister_event<reshade::addon_event::reshade_overlay>(on_overlay_always);
 		reshade::unregister_event<reshade::addon_event::reshade_present>(on_reshade_present);
 		reshade::unregister_event<reshade::addon_event::reshade_finish_effects>(on_finish_effects);
+		reshade::unregister_event<reshade::addon_event::reshade_reloaded_effects>(on_reloaded_effects);
 		reshade::unregister_event<reshade::addon_event::destroy_effect_runtime>(on_destroy_runtime);
 		reshade::unregister_event<reshade::addon_event::init_effect_runtime>(on_init_runtime);
 		reshade::unregister_event<reshade::addon_event::draw_or_dispatch_indirect>(on_draw_indirect);
@@ -147,6 +156,7 @@ extern "C" __declspec(dllexport) bool AddonInit(HMODULE addon_module, HMODULE re
 	reshade::register_event<reshade::addon_event::init_effect_runtime>(on_init_runtime);
 	reshade::register_event<reshade::addon_event::destroy_effect_runtime>(on_destroy_runtime);
 	reshade::register_event<reshade::addon_event::reshade_finish_effects>(on_finish_effects);
+	reshade::register_event<reshade::addon_event::reshade_reloaded_effects>(on_reloaded_effects);
 	reshade::register_event<reshade::addon_event::reshade_present>(on_reshade_present);
 	reshade::register_overlay(crcgi::kPixelOverlayTitle, on_overlay);
 	reshade::register_event<reshade::addon_event::reshade_overlay>(on_overlay_always);

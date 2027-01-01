@@ -14,6 +14,8 @@ namespace crcgi
 {
 	namespace
 	{
+		constexpr auto kSettingsRest = std::chrono::seconds(2);   // CPU offload: settings unchanged this long are built into the kernels
+
 		format to_api(TexFormat f)
 		{
 			switch (f)
@@ -61,6 +63,10 @@ namespace crcgi
 
 	ComputeDevice::~ComputeDevice()
 	{
+		for (Instance &i : _instances)
+			if (i.building)
+				i.building->cancel = true;
+		join_built_in();
 		stop_precompile();
 	}
 
@@ -301,7 +307,7 @@ namespace crcgi
 		log(reshade::log::level::info, describe_api_translation(_translation, _reshade_api, _api != GraphicsApi::unsupported));
 		if (_api == GraphicsApi::unsupported)
 		{
-			log(reshade::log::level::info, "this graphics API has no compute shaders in ReShade; CRCGI v4.0 stays off (use the pixel effect where supported)");
+			log(reshade::log::level::info, "this graphics API has no compute shaders in ReShade; CRCGI v5.0 stays off (use the pixel effect where supported)");
 			return;
 		}
 		std::string err;
@@ -333,6 +339,7 @@ namespace crcgi
 		stop_precompile();
 		for (Instance &i : _instances)
 			release(i);
+		join_built_in();                                       // cancelled by the release: it ends after the kernels it is compiling
 		_instances.clear();
 		release_shared();
 		if (_queries.handle)
@@ -520,6 +527,13 @@ namespace crcgi
 					inst.status.state = "error: " + inst.manifest.enable_macro + " could not be set (the effect stays off)";
 				}
 				release(inst);
+				continue;
+			}
+			// ReShade also sends this event right after it destroyed the old effects, before it compiles the new ones. That is no error.
+			if (runtime->find_technique(inst.manifest.target_fx.c_str(), inst.manifest.technique.c_str()).handle == 0)
+			{
+				release(inst);
+				inst.status.state = "waiting for the technique '" + inst.manifest.technique + "' (compiling, or it failed: see ReShade's log)";
 				continue;
 			}
 			uint32_t width = 0, height = 0;
@@ -816,6 +830,145 @@ namespace crcgi
 		release_layout();
 	}
 
+	// ---- CPU offload: the settings built into the kernels
+	// Every kernel reads its settings from a constant buffer, so the GPU repeats the maths on them for every pixel and takes every branch on
+	// them at run time. With the settings as constants the compiler does that work once, on the CPU, and drops the code the settings switch
+	// off. The normal kernels run whenever the settings differ from the ones built in, so a change shows at once.
+
+	void ComputeDevice::join_built_in()
+	{
+		if (_built_in_thread.joinable())
+			_built_in_thread.join();
+	}
+
+	void ComputeDevice::drop_build(std::shared_ptr<SettingsBuild> &build, bool in_use)
+	{
+		if (!build)
+			return;
+		std::vector<pipeline> pipelines;
+		{
+			std::lock_guard<std::mutex> lock(build->mutex);
+			build->cancel = true;
+			pipelines.swap(build->pipelines);
+		}
+		build.reset();
+		if (in_use)
+			_retired_pipelines.emplace_back(_effects_frame, std::move(pipelines));   // recorded frames may still run them
+		else if (_device != nullptr)
+			for (pipeline p : pipelines)
+				if (p.handle) _device->destroy_pipeline(p);
+	}
+
+	void ComputeDevice::start_built_in(Instance &inst)
+	{
+		const ResolvedManifest &r = inst.resolved;
+		auto build = std::make_shared<SettingsBuild>();
+		build->settings = inst.settings;
+		std::string source;
+		if (!build_in_settings(inst.source, r.constants, inst.settings, source, build->log))
+		{
+			build->done = true;                                // nothing to run: the normal kernels stay until the settings change
+			inst.building = std::move(build);
+			return;
+		}
+		std::vector<KernelRequest> requests;
+		for (size_t i = 0; i < r.passes.size(); ++i)
+		{
+			if (!r.passes[i].exists)
+				continue;
+			KernelRequest k;
+			k.entry = r.passes[i].src->kernel;
+			for (int o : r.passes[i].outputs)
+				k.output_formats.push_back(r.textures[o].format);
+			requests.push_back(std::move(k));
+			build->pass_of.push_back(i);
+		}
+		build->pipelines.assign(r.passes.size(), pipeline{});
+		join_built_in();                                       // it has finished (_built_in_busy)
+		_built_in_busy = true;
+		inst.building = build;
+		try
+		{
+			// Two compiles at a time, below the game's threads. OpenGL makes its programs on the render thread (update_built_in).
+			_built_in_thread = std::thread([this, build, requests = std::move(requests), source = std::move(source), name = inst.manifest.compute_file,
+				defines = r.defines, constants = r.constants, opengl = _api == GraphicsApi::opengl]() {
+				try
+				{
+					_compiler.compile_all(source, name, defines, requests, constants, build->kernels, build->log, 2, &build->cancel, "settings");
+					for (size_t k = 0; !opengl && k < build->kernels.size(); ++k)
+					{
+						std::lock_guard<std::mutex> lock(build->mutex);
+						if (build->cancel)
+							break;
+						if (!build->kernels[k].code.empty())
+							create_compute_pipeline(build->kernels[k].code, build->kernels[k].entry.c_str(), &build->pipelines[build->pass_of[k]]);
+					}
+				}
+				catch (...)
+				{
+					build->log += "out of memory\n";
+				}
+				build->done = true;
+				_built_in_busy = false;
+			});
+		}
+		catch (...)
+		{
+			build->log = "no thread could be started";
+			build->done = true;
+			_built_in_busy = false;
+		}
+	}
+
+	void ComputeDevice::update_built_in(Instance &inst)
+	{
+		if (!optimization(kBuiltInSettings))
+		{
+			drop_build(inst.building, false);
+			drop_build(inst.built, true);
+			inst.status.built_in.clear();
+			return;
+		}
+		const auto now = std::chrono::steady_clock::now();
+		if (inst.settings != inst.settings_seen)
+		{
+			inst.settings_seen = inst.settings;
+			inst.settings_since = now;
+		}
+		if (inst.building && inst.building->settings != inst.settings)
+			drop_build(inst.building, false);                  // out of date
+		if (inst.building && inst.building->done)
+		{
+			SettingsBuild &b = *inst.building;
+			if (_api == GraphicsApi::opengl)
+				for (int n = 0; n < 2 && b.next < b.kernels.size(); ++n, ++b.next)
+					if (!b.kernels[b.next].code.empty())
+						create_compute_pipeline(b.kernels[b.next].code, b.kernels[b.next].entry.c_str(), &b.pipelines[b.pass_of[b.next]]);
+			if (_api != GraphicsApi::opengl || b.next >= b.kernels.size())
+			{
+				for (size_t pass : b.pass_of)
+					b.failed += b.pipelines[pass].handle == 0 ? 1 : 0;
+				if (b.failed != 0 || b.pass_of.empty())
+					log(reshade::log::level::warning, "settings built into the kernels: " + std::to_string(b.failed) + " of " +
+						std::to_string(b.pass_of.size()) + " kernels keep the normal version\n" + b.log);
+				b.kernels = {};
+				drop_build(inst.built, true);
+				inst.built = std::move(inst.building);
+				inst.building.reset();
+			}
+		}
+		const bool current = inst.built && inst.built->settings == inst.settings;
+		if (!current && !inst.building && !_built_in_busy && now - inst.settings_since >= kSettingsRest)
+			start_built_in(inst);
+		if (current)
+			inst.status.built_in = inst.built->pass_of.empty() ? "these settings cannot be built in: the normal kernels run" :
+				std::to_string(inst.built->pass_of.size() - inst.built->failed) + " of " + std::to_string(inst.built->pass_of.size()) +
+				" kernels run with the current settings built in";
+		else
+			inst.status.built_in = inst.building ? "building the current settings in; the normal kernels run meanwhile" :
+				"the normal kernels run until the settings rest for two seconds";
+	}
+
 	bool ComputeDevice::build(effect_runtime *runtime, Instance &inst, uint32_t width, uint32_t height, format picture_format, std::string &error)
 	{
 		if (!inst.textures.empty() || inst.settings_cb.handle)
@@ -1050,7 +1203,7 @@ namespace crcgi
 		for (int k = 0; k < (pair ? 2 : 1); ++k)
 		{
 			resource_usage usage = resource_usage::shader_resource | resource_usage::unordered_access;
-			if (inst.manifest.textures[i].semantic == "CRCGI_LUM")
+			if (inst.manifest.textures[i].semantic == "CRCGI_LUM" || inst.manifest.textures[i].name == kDepthTexture)   // read back by the depth checks
 				usage |= resource_usage::copy_source;
 			if (tex.generate_mips)
 				usage |= resource_usage::render_target;        // Direct3D 11 GenerateMips needs it
@@ -1143,6 +1296,8 @@ namespace crcgi
 		for (pipeline p : inst.pipelines)
 			if (p.handle) dev->destroy_pipeline(p);
 		inst.pipelines.clear();
+		drop_build(inst.building, false);
+		drop_build(inst.built, false);                         // (the caller waited for the GPU, as for the normal ones)
 		for (size_t i = 0; i < inst.textures.size(); ++i)
 		{
 			if (inst.resolved.textures.size() > i && inst.resolved.textures[i].is_history)
@@ -1269,6 +1424,17 @@ namespace crcgi
 			if (!i.manifest.target_fx.empty() && std::find(out.begin(), out.end(), i.manifest.target_fx) == out.end())
 				out.push_back(i.manifest.target_fx);
 		return out;
+	}
+
+	resource_view ComputeDevice::texture_view(const std::string &name) const
+	{
+		if (_runs == 0 || _effects_frame - _last_run_effects_frame > 1)
+			return {};
+		for (const Instance &inst : _instances)
+			for (size_t i = 0; inst.ready && i < inst.textures.size(); ++i)
+				if (inst.manifest.textures[i].name == name)
+					return inst.textures[i].srv[inst.textures[i].current];
+		return {};
 	}
 
 	void ComputeDevice::on_finish_effects(effect_runtime *runtime, command_list *cmd)
@@ -1409,6 +1575,8 @@ namespace crcgi
 
 		// Constants.
 		read_settings(runtime, inst);
+		update_built_in(inst);
+		const bool built_in = inst.built && inst.built->settings == inst.settings;
 		EngineConstants e = {};
 		e.buffer_size[0] = static_cast<float>(_width);
 		e.buffer_size[1] = static_cast<float>(_height);
@@ -1711,7 +1879,7 @@ namespace crcgi
 					cmd->generate_mipmaps(v);                 // previous group's outputs, now back in shader resource state
 				mips_due.clear();
 			}
-			bind(cmd, inst.pipelines[pi], b);
+			bind(cmd, built_in && inst.built->pipelines[pi].handle ? inst.built->pipelines[pi] : inst.pipelines[pi], b);
 			cmd->dispatch(p.groups[0], p.groups[1], p.groups[2]);
 			unbind_outputs(cmd, b.output_count);
 			for (int o : p.outputs)
@@ -2373,6 +2541,15 @@ namespace crcgi
 				if (r.handle) _device->destroy_resource(r);
 		}
 		_retired_textures.erase(_retired_textures.begin(), rt);
+		auto rp = _retired_pipelines.begin();
+		for (; rp != _retired_pipelines.end(); ++rp)
+		{
+			if (!all && _effects_frame < rp->first + kRetireFrames)
+				break;
+			for (pipeline p : rp->second)
+				if (p.handle) _device->destroy_pipeline(p);
+		}
+		_retired_pipelines.erase(_retired_pipelines.begin(), rp);
 	}
 
 	bool ComputeDevice::upload_constants(resource buffer, uint64_t offset, const void *data, uint32_t size)

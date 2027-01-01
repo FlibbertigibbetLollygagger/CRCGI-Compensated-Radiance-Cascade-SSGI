@@ -35,7 +35,7 @@ class Release(unittest.TestCase):
     def test_order(self):
         stages = sorted(Path(fxsource.SOURCE_DIR).glob('*.fxh'))
         self.assertEqual([x.name[:3] for x in stages], ['%02d_' % i for i in range(1, 48)])
-        entry = (pixel / 'CRCGI_v4_0_PixelShader.fx').read_text(encoding='utf-8')
+        entry = (pixel / 'CRCGI_Pixel.fx').read_text(encoding='utf-8')
         modules = sorted(pixel.glob('*.fxh'))
         self.assertEqual(len(modules), 6)
         self.assertEqual(re.findall(r'#include "([^"]+)"', entry), [p.name for p in modules])
@@ -43,14 +43,14 @@ class Release(unittest.TestCase):
         self.assertEqual({p.name for p in standalone.glob('*.fx')}, {'CTAO.fx', 'CRCGI_Tonemapper.fx'})
 
     def test_defaults(self):
-        self.assertEqual(len(defaults), 184)
+        self.assertEqual(len(defaults), 215)
         self.assertEqual(hashlib.sha256(json.dumps(defaults, sort_keys=True).encode()).hexdigest(),
-                         'b3f23d0b7e8c8ae6241f6b03d247a862e9333c9ac15cd0b5eddc00e2a95230d9')
-        for file in [ROOT / 'Compute Shader/CRCGI_v4_0.fx', next(pixel.glob('*01_*.fxh')), *standalone.glob('*.fx')]:
+                         '4650a46a2bebda47e4c7c15f9d5c3e491849e969cbed35b0e63c5b87d717a1d8')
+        for file in [ROOT / 'Compute Shader/CRCGI_Compute.fx', next(pixel.glob('*01_*.fxh')), *standalone.glob('*.fx')]:
             uniforms = fxsource.parse_uniforms(file.read_text(encoding='utf-8'))
             common = {u['name']: u['default'] for u in uniforms if u['name'] in defaults}
             if file.parent != standalone:
-                self.assertEqual(set(common), set(defaults) - ({'FogDimsLighting'} if file.parent == pixel else set()))
+                self.assertEqual(set(common), set(defaults) - ({'FogDimsLighting', 'FogVeilFallback'} if file.parent == pixel else set()))
             else:
                 self.assertGreaterEqual(len(common), 20)
             for k, v in common.items():
@@ -94,7 +94,7 @@ class Release(unittest.TestCase):
             self.assertEqual({p for p in active(DenoiseIterations=i) if p.startswith('Atrous')}, expected)
 
     def test_diagnostics(self):
-        self.assertEqual(textures['CRCGIV40_Lum']['Semantic'], 'CRCGI_LUM')
+        self.assertEqual(textures['CRCGIV50_Lum']['Semantic'], 'CRCGI_LUM')
         nerds = (ROOT / 'addon/UI/NerdsInfo.hpp').read_text(encoding='utf-8')
         labels = re.findall(r'\{ "(\w+\*?)", "', nerds)
         for p in passes:

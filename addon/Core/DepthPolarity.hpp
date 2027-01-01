@@ -1,10 +1,10 @@
 // CRCGI add-ons: the depth buffer's orientation check (both add-ons).
 //
-// The effect's screen statistics (CRCGIV40_Lum, alpha) hold the mean depth of the top third of the screen minus the bottom third's, plus 2
+// The effect's screen statistics (CRCGIV50_Lum, alpha) hold the mean depth of the top third of the screen minus the bottom third's, plus 2
 // when much of the screen sits at depth 0. A 1 x 1 copy of it is read back three frames later, once every
 // 30 frames, and a verdict is formed over many readings of scenes with depth: the sky and the distance at the bottom of the screen
 // means RESHADE_DEPTH_INPUT_IS_UPSIDE_DOWN is set the wrong way, much of the screen at depth 0 means RESHADE_DEPTH_INPUT_IS_REVERSED is.
-// The fix is one click (this effect only, saved in the current preset); nothing is changed without it.
+// It only warns: Automatic Depth Setup (DepthSetup.hpp) is the fix.
 #pragma once
 
 #include <imgui.h>
@@ -27,8 +27,9 @@ namespace crcgi
 		void on_destroy_device(reshade::api::device *device);
 
 		Verdict verdict() const;
-		// A warning line and the one-click fix, only when a verdict says the setting is wrong. Reload this effect after the fix.
-		void draw(reshade::api::effect_runtime *runtime, const char *effect);
+		// A warning line, only when a verdict says the setting is wrong.
+		void draw() const;
+		void reset();                                    // after a reload: the old readings say nothing about the new definitions
 
 	private:
 		void release();

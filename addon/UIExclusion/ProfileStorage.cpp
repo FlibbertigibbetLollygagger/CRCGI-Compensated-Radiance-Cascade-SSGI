@@ -1,9 +1,10 @@
-// CRCGI Compute Offload: shader exclusion profiles (format in ProfileStorage.hpp).
+// CRCGI add-ons: shader exclusion profiles and optimization presets (formats in ProfileStorage.hpp).
 #include "ProfileStorage.hpp"
 
 #include <algorithm>
 #include <cctype>
-#include <ctime>
+#include <cmath>
+#include <cstdlib>
 #include <functional>
 #include <fstream>
 #include <sstream>
@@ -120,26 +121,84 @@ namespace crcgi
 		}
 	}
 
-	std::string now_text()
+	namespace
 	{
-		const std::time_t t = std::time(nullptr);
-		std::tm tm = {};
-#ifdef _WIN32
-		localtime_s(&tm, &t);
-#else
-		localtime_r(&t, &tm);
-#endif
-		char buf[32];
-		std::strftime(buf, sizeof(buf), "%Y-%m-%d %H:%M:%S", &tm);
-		return buf;
+		std::string stem_of(const std::string &executable)
+		{
+			const std::string stem = file_safe(utf8(path_from_utf8(executable).stem()));
+			return stem.empty() ? "game" : stem;
+		}
+
+		template <class Load>
+		std::vector<std::filesystem::path> list_files(const std::filesystem::path &folder, Load is_one)
+		{
+			std::vector<std::filesystem::path> found;
+			std::error_code ec;
+			std::filesystem::create_directories(folder, ec);
+			for (std::filesystem::directory_iterator it(folder, ec), end; !ec && it != end; it.increment(ec))
+			{
+				std::error_code entry_error;
+				std::string extension = utf8(it->path().extension());
+				std::transform(extension.begin(), extension.end(), extension.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+				if (extension == ".ini" && it->is_regular_file(entry_error) && is_one(it->path()))
+					found.push_back(it->path());
+			}
+			std::sort(found.begin(), found.end());
+			return found;
+		}
 	}
+
+	std::filesystem::path profile_folder(const std::filesystem::path &addon_dir) { return addon_dir / "CRCGI_UI_Profiles"; }
+	std::filesystem::path optimization_preset_folder(const std::filesystem::path &addon_dir) { return addon_dir / "CRCGI_Optimization_Presets"; }
 
 	std::filesystem::path profile_path(const std::filesystem::path &addon_dir, const std::string &executable)
 	{
-		std::string stem = file_safe(utf8(path_from_utf8(executable).stem()));
-		if (stem.empty())
-			stem = "game";
-		return addon_dir / "CRCGI_UI_Profiles" / path_from_utf8(stem + "_CRCGI_UI.ini");
+		return profile_folder(addon_dir) / path_from_utf8(stem_of(executable) + "_CRCGI_UI.ini");
+	}
+
+	std::filesystem::path optimization_preset_path(const std::filesystem::path &addon_dir, const std::string &executable)
+	{
+		return optimization_preset_folder(addon_dir) / path_from_utf8(stem_of(executable) + "_CRCGI_PERF.ini");
+	}
+
+	std::filesystem::path preset_file(const std::filesystem::path &folder, std::string_view typed)
+	{
+		const std::string text = clean_path_text(typed);
+		if (text.empty())
+			return {};
+		std::filesystem::path p = path_from_utf8(text);
+		if (!p.is_absolute())
+		{
+			std::string name = file_safe(text);              // a name, never a way out of the folder
+			while (!name.empty() && (name.back() == '.' || name.back() == ' '))
+				name.pop_back();
+			if (name.empty())
+				return {};
+			p = folder / path_from_utf8(name);
+		}
+		std::string extension = utf8(p.extension());
+		std::transform(extension.begin(), extension.end(), extension.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+		if (extension != ".ini")
+			p += ".ini";
+		return p;
+	}
+
+	std::vector<std::filesystem::path> list_profiles(const std::filesystem::path &folder)
+	{
+		return list_files(folder, [](const std::filesystem::path &p) {
+			UIProfile ignored;
+			std::string error;
+			return load_profile(p, ignored, error);
+		});
+	}
+
+	std::vector<std::filesystem::path> list_optimization_presets(const std::filesystem::path &folder)
+	{
+		return list_files(folder, [](const std::filesystem::path &p) {
+			OptimizationPreset ignored;
+			std::string error;
+			return load_optimization_preset(p, ignored, error);
+		});
 	}
 
 	bool load_profile(const std::filesystem::path &path, UIProfile &out, std::string &error)
@@ -147,15 +206,7 @@ namespace crcgi
 		UIProfile p;
 		bool recognized = false;
 		const bool ok = read_ini(path, error, [&](const std::string &section, const std::string &key, const std::string &value, int n) {
-			if (section == "Metadata")
-			{
-				if (key == "Game") p.game = value;
-				else if (key == "Executable") p.executable = value;
-				else if (key == "AddonVersion") p.addon_version = value;
-				else if (key == "Created") p.created = value;
-				else if (key == "Updated") p.updated = value;
-			}
-			else if (section == "ExcludedPixelShaders" || section == "ExcludedVertexShaders" || section == "FogPixelShaders" || section == "TranslucentPixelShaders")
+			if (section == "ExcludedPixelShaders" || section == "ExcludedVertexShaders" || section == "FogPixelShaders" || section == "TranslucentPixelShaders")
 			{
 				recognized = true;
 				uint64_t h;
@@ -187,21 +238,10 @@ namespace crcgi
 		return true;
 	}
 
-	bool save_profile(const std::filesystem::path &path, UIProfile p, std::string &error)
+	bool save_profile(const std::filesystem::path &path, const UIProfile &p, std::string &error)
 	{
-		if (p.created.empty())
-			p.created = now_text();
-		p.updated = now_text();
-		p.addon_version = kAddonVersion;
 		std::ostringstream o;
-		o << "; CRCGI v4.0 shader exclusion profile. To share it, copy this file into CRCGI_UI_Profiles\\ next to the add-on\n";
-		o << "; (it is loaded for the game named below), or use Import / Merge in the Shader Exclusion tab.\n\n";
-		o << "[Metadata]\n";
-		o << "Game = " << clean_label(p.game) << "\n";
-		o << "Executable = " << clean_label(p.executable) << "\n";
-		o << "AddonVersion = " << p.addon_version << "\n";
-		o << "Created = " << p.created << "\n";
-		o << "Updated = " << p.updated << "\n\n";
+		o << "; CRCGI__SHADER_EXCLUDE_File\n\n";
 		o << "[ExcludedPixelShaders]\n";
 		for (const auto &[h, l] : p.set.pixel)
 			o << hex64(h) << " = " << clean_label(l) << "\n";
@@ -232,10 +272,10 @@ namespace crcgi
 			const char *key;
 			uint32_t flag;
 		};
+		// "ShadowCheckerboarding" (v3.3) and "GroupPasses" (always on) are no longer switches; presets that name them still load
+		// (unknown keys are skipped).
 		constexpr RuntimeSwitchName kRuntimeSwitchNames[] = {
 			{ "GICheckerboarding", kGICheckerboarding },
-			// "ShadowCheckerboarding" (v3.3) is no longer a switch; older presets that name it still load (unknown keys are skipped).
-			{ "GroupPasses", kGroupPasses },
 		};
 
 		bool is_integer(const std::string &s)
@@ -250,31 +290,13 @@ namespace crcgi
 		}
 	}
 
-	std::filesystem::path optimization_preset_path(const std::filesystem::path &addon_dir, const std::string &game)
-	{
-		std::string stamp = now_text();
-		for (char &c : stamp)
-			if (c == ':' || c == ' ')
-				c = c == ':' ? '-' : '_';
-		std::string name = file_safe(game);
-		if (name.empty())
-			name = "game";
-		return addon_dir / "CRCGI_Optimization_Presets" / path_from_utf8(name + "_" + stamp + ".ini");
-	}
-
 	bool load_optimization_preset(const std::filesystem::path &path, OptimizationPreset &out, std::string &error)
 	{
 		OptimizationPreset p;
 		bool any = false;
 		const bool ok = read_ini(path, error, [&](const std::string &section, const std::string &key, const std::string &value, int n) {
 			const std::string where = utf8(path.filename()) + "(" + std::to_string(n) + "): ";
-			if (section == "Metadata")
-			{
-				if (key == "Game") p.game = value;
-				else if (key == "AddonVersion") p.addon_version = value;
-				else if (key == "Created") p.created = value;
-			}
-			else if (section == "Runtime")
+			if (section == "Runtime")
 			{
 				for (const RuntimeSwitchName &r : kRuntimeSwitchNames)
 					if (key == r.key)
@@ -301,35 +323,43 @@ namespace crcgi
 				p.compiled[key] = value;
 				any = true;
 			}
+			else if (section == "Quality")
+			{
+				char *end = nullptr;
+				const float number = std::strtof(value.c_str(), &end);
+				if (key.empty() || value.empty() || end != value.c_str() + value.size() || !std::isfinite(number))
+				{
+					error = where + "'" + key + " = " + value + "' is not a setting with a number";
+					return false;
+				}
+				p.quality[key] = number;
+				any = true;
+			}
 			return true;
 		});
 		if (!ok)
 			return false;
 		if (!any)
 		{
-			error = utf8(path.filename()) + " has no [Runtime] or [Compiled] switches";
+			error = utf8(path.filename()) + " has no [Runtime], [Compiled] or [Quality] lines";
 			return false;
 		}
 		out = std::move(p);
 		return true;
 	}
 
-	bool save_optimization_preset(const std::filesystem::path &path, OptimizationPreset p, std::string &error)
+	bool save_optimization_preset(const std::filesystem::path &path, const OptimizationPreset &p, std::string &error)
 	{
-		p.created = now_text();
-		p.addon_version = kAddonVersion;
 		std::ostringstream o;
-		o << "; CRCGI v4.0 optimization preset: the Optimization Helper's switches. Load it with Import in that tab (the compiled\n";
-		o << "; switches then reload the effect). Slider values travel separately in the ReShade preset.\n\n";
-		o << "[Metadata]\n";
-		o << "Game = " << clean_label(p.game) << "\n";
-		o << "AddonVersion = " << p.addon_version << "\n";
-		o << "Created = " << p.created << "\n\n";
+		o << "; CRCGI_PERF_File\n\n";
 		o << "[Runtime]\n";
 		for (const RuntimeSwitchName &r : kRuntimeSwitchNames)
 			o << r.key << " = " << ((p.runtime & r.flag) ? 1 : 0) << "\n";
 		o << "\n[Compiled]\n";
 		for (const auto &[k, v] : p.compiled)
+			o << k << " = " << v << "\n";
+		o << "\n[Quality]\n";
+		for (const auto &[k, v] : p.quality)
 			o << k << " = " << v << "\n";
 		return write_atomically(path, o.str(), error);
 	}

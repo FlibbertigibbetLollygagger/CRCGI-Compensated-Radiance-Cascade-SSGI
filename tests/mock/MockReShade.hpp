@@ -6,6 +6,8 @@
 
 #include "Stubs.hpp"
 
+#include <atomic>
+#include <mutex>
 #include <cstdlib>
 #include <cstring>
 #include <deque>
@@ -135,7 +137,7 @@ namespace mock
 		uint32_t max_transient_per_frame = 0;
 		std::map<std::string, uint32_t> outputs_of_entry;          // kernel entry -> number of outputs it writes (u0..)
 		uint32_t dispatches = 0, dispatches_this_frame = 0;
-		uint32_t pipelines_created = 0;
+		std::atomic<uint32_t> pipelines_created{ 0 };
 		uint32_t fake_counts[2] = { 1234, 56 };   // what the "GPU" writes when the UI preview's counts are copied for reading back
 
 		struct Res { resource_desc desc; resource_usage state; bool alive = true; std::vector<uint8_t> bytes; std::string name; bool written = false, read = false; };   // written/read: by a dispatch since its last barrier
@@ -146,8 +148,9 @@ namespace mock
 		std::map<uint64_t, View> views;
 		std::map<uint64_t, Layout> layouts;
 		std::map<uint64_t, Pipe> pipes;
+		std::recursive_mutex pipes_mutex;          // pipelines may be created on another thread (as with ReShade on Direct3D and Vulkan)
 		std::set<uint64_t> samplers;
-		uint64_t next = 0x1000;
+		std::atomic<uint64_t> next{ 0x1000 };
 
 		// Direct3D 12 shader-visible heaps (static part first, then the transient ring), as d3d12_descriptor_heap.hpp.
 		std::vector<Descriptor> view_heap, sampler_heap;
@@ -234,6 +237,7 @@ namespace mock
 		void destroy_pipeline_layout(pipeline_layout l) override { layouts[l.handle].alive = false; }
 		bool create_pipeline(pipeline_layout layout, uint32_t count, const pipeline_subobject *subs, pipeline *out) override
 		{
+			const std::lock_guard<std::recursive_mutex> lock(pipes_mutex);
 			std::string entry;
 			for (uint32_t i = 0; i < count; ++i)
 				if (subs[i].type == pipeline_subobject_type::compute_shader)
@@ -267,6 +271,7 @@ namespace mock
 		}
 		void destroy_pipeline(pipeline p) override
 		{
+			const std::lock_guard<std::recursive_mutex> lock(pipes_mutex);
 			if (pipes.count(p.handle)) { if (in_use(p.handle)) log.error("a pipeline was destroyed while the GPU may still use it"); pipes[p.handle].alive = false; }
 		}
 		bool allocate_descriptor_tables(uint32_t count, pipeline_layout layout, uint32_t param, descriptor_table *out) override;
@@ -525,6 +530,7 @@ namespace mock
 
 	inline void CommandList::bind_pipeline(pipeline_stage, pipeline p)
 	{
+		const std::lock_guard<std::recursive_mutex> lock(_dev.pipes_mutex);
 		auto it = _dev.pipes.find(p.handle);
 		if (it == _dev.pipes.end() || !it->second.alive) { _pipeline = {}; return; }   // a game pipeline
 		_pipeline = p;
@@ -684,6 +690,7 @@ namespace mock
 	inline void CommandList::dispatch(uint32_t, uint32_t, uint32_t)
 	{
 		++_dev.dispatches; ++_dev.dispatches_this_frame;
+		const std::lock_guard<std::recursive_mutex> lock(_dev.pipes_mutex);
 		auto pit = _dev.pipes.find(_pipeline.handle);
 		if (pit == _dev.pipes.end()) { _dev.log.error("dispatch without a compute pipeline"); return; }
 		const Device::Layout &l = _dev.layouts[pit->second.layout];

@@ -1,9 +1,7 @@
 // CRCGI add-ons: the depth buffer's orientation check (see DepthPolarity.hpp).
 #include "DepthPolarity.hpp"
-#include "EffectDefinitions.hpp"
 
 #include "DepthSample.hpp"
-#include <cstdlib>
 
 using namespace reshade::api;
 
@@ -169,29 +167,22 @@ namespace crcgi
 		return _verdict;
 	}
 
-	void DepthPolarityCheck::draw(effect_runtime *runtime, const char *effect)
+	void DepthPolarityCheck::reset()
+	{
+		std::lock_guard<std::mutex> lock(_mutex);
+		_ignore_through = _frame;
+		_readings = _reversed = _upside_down = 0;
+		_verdict = Verdict::unknown;
+	}
+
+	void DepthPolarityCheck::draw() const
 	{
 		const Verdict v = verdict();
 		if (v != Verdict::reversed && v != Verdict::upside_down)
 			return;
-		const char *name = v == Verdict::reversed ? "RESHADE_DEPTH_INPUT_IS_REVERSED" : "RESHADE_DEPTH_INPUT_IS_UPSIDE_DOWN";
 		ImGui::TextColored(ImVec4(1.0f, 0.7f, 0.25f, 1.0f), v == Verdict::reversed ?
 			"The depth buffer looks reversed: much of the screen sits at depth 0 (the sky reads as nearest)." :
 			"The depth buffer looks upside down: the far distance is at the bottom of the screen and the ground at the top.");
-		std::string value;
-		const bool on = effective_definition(runtime, effect, name, value) ? std::atoi(value.c_str()) != 0 : v == Verdict::reversed;
-		const std::string label = std::string("Fix: set ") + name + " = " + (on ? "0" : "1");
-		if (ImGui::Button(label.c_str()))
-		{
-			runtime->set_preprocessor_definition_for_effect(effect, name, on ? "0" : "1");
-			runtime->save_current_preset();
-			runtime->reload_effect_next_frame(effect);
-			_ignore_through = _frame;
-			std::lock_guard<std::mutex> lock(_mutex);
-			_readings = _reversed = _upside_down = 0;
-			_verdict = Verdict::unknown;
-		}
-		if (ImGui::IsItemHovered())
-			ImGui::SetTooltip("Saves this effect's definition in the current preset and reloads it. Verify with Debug View > Linear Depth.");
+		ImGui::TextWrapped("Optimization Helper > Quality Presets > Automatic Depth Tolerances and Detection corrects it.");
 	}
 }

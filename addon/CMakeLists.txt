@@ -1,9 +1,9 @@
 cmake_minimum_required(VERSION 3.20)
-project(CRCGI_v4_0 CXX)
+project(CRCGI CXX)
 
-# CRCGI v4.0 add-ons:
-#   CRCGI_v4_0_Compute.addon64 / .addon32   the compute offload (Compute Shader\), with shader exclusion, translucent layers and the tools
-#   CRCGI_v4_0_Pixel.addon64 / .addon32     the optional add-on for the pixel-shader effects (Pixel Shaders\): shader exclusion and the
+# CRCGI v5.0 add-ons:
+#   CRCGI_Addon.addon64 / .addon32   the compute offload (Compute Shader\), with shader exclusion, translucent layers and the tools
+#   CRCGI_Pixel_Addon.addon64 / .addon32     the optional add-on for the pixel-shader effects (Pixel Shaders\): shader exclusion and the
 #                                           tools, no compute (no glslang or SPIRV-Cross either)
 option(CRCGI_BUILD_COMPUTE "Build the compute add-on" ON)
 option(CRCGI_BUILD_PIXEL "Build the pixel-shader add-on" ON)
@@ -69,16 +69,17 @@ endfunction()
 if(CRCGI_BUILD_PIXEL)
   # ReShade's own state tracking (examples/utils, BSD-3-Clause OR MIT): the game's state is bound again after the effects render
   # in the middle of the frame.
-  add_library(CRCGI_v4_0_Pixel SHARED
+  add_library(CRCGI_Pixel_Addon SHARED
     Pixel/PixelMain.cpp Pixel/PixelOverlay.hpp Pixel/PixelOverlay.cpp
     Core/AddonTypes.hpp Core/Paths.hpp Core/EffectDefinitions.hpp Core/DepthPolarity.hpp Core/DepthSample.hpp Core/DepthPolarity.cpp
+    Core/DepthAnalysis.hpp Core/DepthAnalysis.cpp Core/DepthSetup.hpp Core/DepthSetup.cpp
     UIExclusion/ShaderTracker.hpp UIExclusion/ShaderTracker.cpp
     UIExclusion/ProfileStorage.hpp UIExclusion/ProfileStorage.cpp
-    UI/Widgets.hpp UI/QualitySettings.hpp UI/QualitySettings.cpp
+    UI/Widgets.hpp UI/PresetFiles.hpp UI/QualitySettings.hpp UI/QualitySettings.cpp
     "${RESHADE_DIR}/examples/utils/state_tracking.cpp")
-  target_include_directories(CRCGI_v4_0_Pixel SYSTEM PRIVATE "${RESHADE_DIR}/examples/utils")
+  target_include_directories(CRCGI_Pixel_Addon SYSTEM PRIVATE "${RESHADE_DIR}/examples/utils")
   set_source_files_properties("${RESHADE_DIR}/examples/utils/state_tracking.cpp" PROPERTIES COMPILE_OPTIONS "/wd4100")
-  crcgi_addon_options(CRCGI_v4_0_Pixel)
+  crcgi_addon_options(CRCGI_Pixel_Addon)
 endif()
 
 if(NOT CRCGI_BUILD_COMPUTE)
@@ -113,7 +114,7 @@ set(SPIRV_CROSS_STATIC ON CACHE BOOL "" FORCE)
 FetchContent_Declare(spirv_cross GIT_REPOSITORY https://github.com/KhronosGroup/SPIRV-Cross.git GIT_TAG vulkan-sdk-1.4.321.0 GIT_SHALLOW TRUE)
 FetchContent_MakeAvailable(spirv_cross)
 
-add_library(CRCGI_v4_0_Compute SHARED
+add_library(CRCGI_Addon SHARED
   Main.cpp
   Core/AddonTypes.hpp Core/ApiTranslation.hpp Core/ApiTranslation.cpp Core/ExprEval.hpp Core/ExprEval.cpp
   Manifest/ManifestLoader.hpp Manifest/ManifestLoader.cpp
@@ -123,9 +124,10 @@ add_library(CRCGI_v4_0_Compute SHARED
   UIExclusion/ShaderTracker.hpp UIExclusion/ShaderTracker.cpp
   UIExclusion/ProfileStorage.hpp UIExclusion/ProfileStorage.cpp
   UI/OverlayUI.hpp UI/OverlayUI.cpp UI/TabUIExclusion.cpp UI/TabOptimization.cpp UI/TabDiagnostics.cpp UI/TabNerds.cpp
-  UI/NerdsInfo.hpp UI/Widgets.hpp UI/QualitySettings.hpp UI/QualitySettings.cpp
-  Core/Paths.hpp Core/EffectDefinitions.hpp Core/DepthPolarity.hpp Core/DepthSample.hpp Core/DepthPolarity.cpp)
-crcgi_addon_options(CRCGI_v4_0_Compute)
-target_compile_definitions(CRCGI_v4_0_Compute PRIVATE ENABLE_HLSL)
-target_link_libraries(CRCGI_v4_0_Compute PRIVATE glslang glslang-default-resource-limits SPIRV spirv-cross-glsl spirv-cross-core)
-target_include_directories(CRCGI_v4_0_Compute PRIVATE ${spirv_cross_SOURCE_DIR})
+  UI/NerdsInfo.hpp UI/Widgets.hpp UI/PresetFiles.hpp UI/QualitySettings.hpp UI/QualitySettings.cpp
+  Core/Paths.hpp Core/EffectDefinitions.hpp Core/DepthPolarity.hpp Core/DepthSample.hpp Core/DepthPolarity.cpp
+    Core/DepthAnalysis.hpp Core/DepthAnalysis.cpp Core/DepthSetup.hpp Core/DepthSetup.cpp)
+crcgi_addon_options(CRCGI_Addon)
+target_compile_definitions(CRCGI_Addon PRIVATE ENABLE_HLSL)
+target_link_libraries(CRCGI_Addon PRIVATE glslang glslang-default-resource-limits SPIRV spirv-cross-glsl spirv-cross-core)
+target_include_directories(CRCGI_Addon PRIVATE ${spirv_cross_SOURCE_DIR})

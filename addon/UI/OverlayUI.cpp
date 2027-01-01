@@ -12,35 +12,19 @@ namespace crcgi
 
 	void OverlayUI::set_context(const std::filesystem::path &addon_dir, const std::string &executable)
 	{
-		_addon_dir = addon_dir;
-		_executable = executable;
-		_profile_path = profile_path(addon_dir, executable);
+		_presets.set_context(addon_dir, executable);
+		_profile_files.set_folder(profile_folder(addon_dir), list_profiles);
+		_profile_path = remembered_profile(addon_dir, executable);
+		_profile_files.choose(_profile_path);
 		std::error_code ec;
 		if (std::filesystem::exists(_profile_path, ec))
-		{
-			UIProfile p;
-			std::string err;
-			if (load_profile(_profile_path, p, err))
-			{
-				apply_profile(p);
-				_saved = p;
-				_message = "Loaded " + utf8(_profile_path.filename()) + " (" + std::to_string(p.set.pixel.size() + p.set.vertex.size() + p.set.fog.size()) + " shaders).";
-			}
-			else
-			{
-				_message = err;
-				_message_error = true;
-			}
-		}
-		_profile.executable = executable;
-		if (_profile.game.empty())
-			_profile.game = utf8(path_from_utf8(executable).stem());
-		if (_saved.game.empty())
-			_saved = current_profile();          // no file yet: nothing to save until something changes
+			load_profile_now(false);
+		else
+			_saved = current_profile();              // no file yet: nothing to save until something changes
 		// The runtime switches as last set (ReShade.ini of this game); the defaults when never set.
 		uint32_t flags = kDefaultOptimizations;
 		if (reshade::get_config_value(nullptr, kConfigSection, kConfigRuntimeKey, flags))
-			for (uint32_t f : { kGICheckerboarding, kGroupPasses })
+			for (uint32_t f : { kGICheckerboarding, kGroupPasses, kBuiltInSettings })
 				_compute.set_optimization(f, (flags & f) != 0);
 		_compute.set_optimization(kGroupPasses, true);   // always on (not a switch any more)
 	}
@@ -49,7 +33,7 @@ namespace crcgi
 	{
 		_compute.set_optimization(flag, on);
 		uint32_t flags = 0;
-		for (uint32_t f : { kGICheckerboarding, kGroupPasses })
+		for (uint32_t f : { kGICheckerboarding, kGroupPasses, kBuiltInSettings })
 			if (_compute.optimization(f))
 				flags |= f;
 		reshade::set_config_value(nullptr, kConfigSection, kConfigRuntimeKey, flags);
@@ -63,16 +47,8 @@ namespace crcgi
 			c.frame_generation_guard != _saved.frame_generation_guard;
 	}
 
-	void OverlayUI::paste_into(char *buffer, size_t size)
-	{
-		const char *clip = ImGui::GetClipboardText();
-		const std::string s = clean_path_text(clip ? clip : "");
-		std::snprintf(buffer, size, "%s", s.c_str());
-	}
-
 	void OverlayUI::apply_profile(const UIProfile &p)
 	{
-		_profile = p;
 		_tracker.set_exclusions(p.set);
 		_compute.set_block_ui_emission(p.block_ui_emission);
 		_tracker.set_frame_generation_guard(p.frame_generation_guard);
@@ -80,8 +56,7 @@ namespace crcgi
 
 	UIProfile OverlayUI::current_profile() const
 	{
-		UIProfile p = _profile;
-		p.executable = _executable;
+		UIProfile p;
 		p.set = _tracker.exclusions();
 		p.block_ui_emission = _compute.block_ui_emission();
 		p.frame_generation_guard = _tracker.frame_generation_guard();
@@ -90,20 +65,38 @@ namespace crcgi
 
 	void OverlayUI::save_profile_now()
 	{
-		std::string err;
-		UIProfile p = current_profile();
-		if (save_profile(_profile_path, p, err))
+		const std::filesystem::path file = _profile_files.chosen();
+		const UIProfile p = current_profile();
+		_message_error = !save_profile(file, p, _message);
+		if (_message_error)
+			return;
+		_saved = p;
+		_profile_path = file;
+		_profile_files.refresh();
+		remember_profile(_profile_files.folder(), file);
+		_message = "Saved " + utf8(file);
+	}
+
+	void OverlayUI::load_profile_now(bool merge)
+	{
+		const std::filesystem::path file = _profile_files.chosen();
+		UIProfile p;
+		_message_error = !load_profile(file, p, _message);
+		if (_message_error)
+			return;
+		if (merge)
 		{
-			_profile.created = p.created.empty() ? now_text() : p.created;
-			_saved = p;
-			_message = "Saved " + utf8(_profile_path);
-			_message_error = false;
+			UIProfile cur = current_profile();
+			const size_t added = merge_profile(cur, p);
+			_tracker.set_exclusions(cur.set);
+			_message = "Merged " + std::to_string(added) + " shaders from " + utf8(file.filename()) + " (Save keeps them)";
+			return;
 		}
-		else
-		{
-			_message = err;
-			_message_error = true;
-		}
+		apply_profile(p);
+		_saved = current_profile();
+		_profile_path = file;
+		remember_profile(_profile_files.folder(), file);
+		_message = "Loaded " + utf8(file.filename()) + " (" + std::to_string(p.set.pixel.size() + p.set.vertex.size() + p.set.fog.size()) + " shaders).";
 	}
 
 	void OverlayUI::draw(effect_runtime *runtime)

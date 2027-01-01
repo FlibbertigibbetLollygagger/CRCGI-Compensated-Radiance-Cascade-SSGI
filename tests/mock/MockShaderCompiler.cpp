@@ -26,9 +26,10 @@ namespace crcgi
 
 	bool ShaderCompiler::compile_all(const std::string &, const std::string &source_name, const std::vector<std::pair<std::string, std::string>> &defines,
 		const std::vector<KernelRequest> &kernels, const ConstantLayout &, std::vector<CompiledKernel> &out, std::string &, unsigned,
-		const std::atomic<bool> *) const
+		const std::atomic<bool> *, const std::string &cache_folder) const
 	{
-		g_mock_compiled_defines[source_name] = defines;
+		if (cache_folder.empty())                                // (kernels with settings built in are compiled on another thread)
+			g_mock_compiled_defines[source_name] = defines;
 		out.clear();
 		for (const KernelRequest &k : kernels)
 		{

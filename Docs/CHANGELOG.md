@@ -1,5 +1,243 @@
 # Changelog
 
+## v5.0
+
+The release, including everything listed under v4.7 to v4.9. Not compiled or run since those changes: see [validation](validation.md).
+
+The effects and the add-ons no longer carry the version in their file names: `CRCGI_Compute.fx`, `CRCGI_Pixel.fx` with its six
+`CRCGI_Pixel_NN_*.fxh` files, `CRCGI_Addon.addon64` and `CRCGI_Pixel_Addon.addon64` (`.addon32` for 32-bit games). An update overwrites the
+old files instead of leaving a second add-on in the game folder. The version is shown in ReShade's menus; the textures are `CRCGIV50_*`.
+Remove the `CRCGI_v4_0*` files once. Timings below: RTX 3050 Laptop, 1920 x 1080, Direct3D 11, the synthetic scenes of the new harness.
+
+### Light transport
+- Pickup, rays, bounce, history and the added light run in linear light. The image's sRGB encoding is taken off where light is picked up
+  and put back in the composite. Before, encoded values were added, so sums of light came out wrong at both ends of the range.
+- Pickup Brightness Cap is a soft knee (logarithmic above the cap) instead of a hard limit, so a lamp, a sunlit wall and a grey one keep
+  their order.
+- Cascade Level Energy Transfer is a gain on the farther light at each merge; Color Transfer adapts colour in cone space (von Kries)
+  without passing the saturation of the light it mixes. Neither feeds back into the multibounce.
+- New: Diffuse Model (Expert, Merge & Gather): Burley, the default, or Lambert. Diffuse Roughness sets its shape. Applied per direction of
+  the nearest cascade.
+- Surface Albedo Response: the surface's detail and colour filter the added light (Burley) or are mixed with white (Lambert).
+  Default 1.0.
+- Emitters have a section of their own: Emitter Color Boost restores the colour that the display range clipped out of a lamp, and three
+  Emitter Influence sliders set how far emitters count for brightness, colour and occlusion.
+- Color Temperature is a white balance that keeps the luminance of a grey. It moved to Colors & Temperature (Basic). Bounce Saturation
+  also takes negative values.
+- Fix: in the compute build the passes that run before the temporal accumulation (the pickup and the multibounce map) read the light
+  of two frames ago instead of last frame's, moved by one frame of motion. The pixel build was right. Both read the history texture now.
+
+### Radiance cascades
+- `CRCGI_BASE_TILE` is gone (2 is the only useful value). New: `CRCGI_PROBE_DENSITY`, 100, 125, 150 or 200 percent, at any effect resolution.
+- Rays Per Cell is 2 or 4. An 8-ray option was built and measured: the picture barely changed at quarter resolution, so it was left out.
+- Merge Visibility counts a segment behind an object as blocked only within the object's measured thickness. This removes the dark
+  fringes at object edges in the visibility view.
+- New: Interpolation (all levels, off by default), with an amount per cascade and three stages. Where neighbouring probes found very different amounts of light,
+  the gaps take the average of the group. No extra pass; the light as a whole stays the same.
+- Blur, edge sharpness, frames, light change guard and jitter can be set per cascade. The blur is Basic, the others are Expert. The cascades'
+  blur is a shifted history read, so it costs nothing.
+- Sky light is limited by what is open above a probe: the merged cascades' visibility and the broad stage of the occlusion. New: Merge Sky
+  Occlusion Tolerance (Expert). Hallways and overhangs no longer receive the sky's ambient light.
+- `CRCGI_GI_CHECKERBOARD` brings GI Checkerboarding to the pixel build (1 by default, as in the compute build).
+
+### Off-screen canvas
+- World-space mode is a cube map around the camera. It keeps light, trust, distance, normal, contact occlusion and enclosure of everything
+  seen, in memory only: what is on screen is written anew every frame, the rest stays where it is.
+- The camera's turn and movement come from their own fit with six unknowns (CamPose), which works with a handful of points.
+- New: Canvas Light Change Clearing (the canvas forgets light when the brightness of the picture changes) and Sky Enclosure Detection (a
+  ray that found nothing is looked up in the cube map before it counts as open sky).
+- The two older modes behave as before.
+
+### Occlusion (menu section CTAO)
+- Emitter Influence: Occlusion keeps light sources out of the occlusion and skips work there.
+- Flat walls, floors and ground skip the mask, its history and its blur (ContactTiles, ContactFlat): a tile is skipped only when nothing
+  within reach stands above its plane.
+- A sample below the tangent plane is rejected before its thickness is read.
+
+### Geometry, motion and camera
+- Prep stops the plane fit when the whole window is one plane, and the chord search where a wider chord could not change what is read.
+- Smoothed Normals on flat and gently curved surfaces use the slope across the whole cross (4 depths) instead of four more fits (32).
+- CamSamples picks the most distinctive of 25 places per cell and knows edges from corners. The camera speed is measured from those
+  points, so a flat wall in view no longer reads as a still camera.
+
+### Pixel-shader build
+- Compiles with ReShade's own compiler again: a reserved word, conditional texture sizes and a loop the compiler could not unroll stopped it.
+- The two camera fits are split into small passes (`CamSums`, `CamTurn`). One of them alone took minutes to compile.
+  The standalone CTAO uses the same split.
+- The first compile of the pixel build still takes about 100 seconds on the test laptop. Later starts read ReShade's cache.
+- Passes take their coordinate from the pixel position, as the kernels do. With equal settings the two builds differ by less than 0.1/255 on
+  average in the harness, and by up to 9/255 at single pixels (18/255 with everything at full resolution).
+
+### Debug
+- One Debug menu, by type: cascades, CTAO and shader views, visible in Basic. Debug Albedo shows light on black or on white. New: CTAO Attenuation (where
+  and why occlusion is taken away). Hit Radiance Buffer is gone.
+
+### Add-on
+- Automatic Depth Setup, one button at the top of Quality Presets: detects a reversed or flipped depth buffer, the far plane and the depth
+  tolerance from the live depth and changes only what is wrong.
+- Shader exclusions and optimization presets are plain `.ini` files in `CRCGI_UI_Profiles` and `CRCGI_Optimization_Presets` next to
+  the add-on, chosen from a list like ReShade's presets. A file is listed by what it contains. No dates, GPU names or other
+  metadata are written.
+- CPU Offload (optional): settings are built into the kernels in the background, so the compiler does the maths that depends on them alone. 9.5 to 12 %
+  less GPU time in the harness; it recompiles after a setting changes.
+- `CRCGI_FP16` covers the motion search, the cascades, the GI filters and the occlusion filters. On the RTX 3050 it saves nothing (about 1 %
+  slower); it is meant for GPUs with fast 16-bit maths.
+- The User Control Level starts at Basic.
+- The compute add-on no longer reports a missing technique while ReShade is still compiling the effect.
+- As in v4.0, the add-ons need ReShade 6.9 or later. ReShade 6.8 refuses them.
+- Quality tiers: Handheld and Visual to Performance use 2 rays with adaptive rays, High End 4 with adaptive rays, Monster 4 without.
+  Visual to Performance equals the defaults.
+
+### Defaults
+- Defaults follow a natural-lighting preset: Surface Albedo Response 1.0, Emitter Threshold 0.18, Pickup Brightness Cap 0.10,
+  Silhouette Angle 5.0, 16 frames of GI history and 8 of occlusion history. The full list is in the setting reference.
+
+### Tools
+- `tests/scene`: the scene harness. It runs the shipped effects on synthetic scenes with Direct3D 11, times every pass, compares settings
+  and builds, and refuses a kernel that reads a swapped texture before its pass has written it.
+- `compile_kernels.py` compiles code that is equal between configurations once.
+
+## v4.9
+
+- New setting "Estimate fog without a profile" (Setup, Advanced, compute build, on by default) turns the fog estimate of v4.8 on or off.
+  Imported fog profiles are not affected.
+- Surface Albedo Response no longer prints lone shadow edges into the bounced light.
+- Burley: a soft highlight lobe for smooth and wet surfaces, taken from the existing rays and blended, not added.
+- Thin surfaces such as leaves, grass and cloth let up to a quarter of their light through from behind.
+- Distant remembered terrain no longer closes off the sky; near walls and ceilings still do.
+- Occlusion runs before the cascades and screen statistics right after Prep, removing a frame of delay from both.
+- Interpolation is off by default.
+- Documentation brought up to date.
+
+## v4.8
+
+- Burley: the added light is filtered by the surface's own colour and texture (Albedo Response as a power, no white floor, a soft
+  shoulder up to 1.25). Lambert is unchanged.
+- Defaults follow the natural-lighting preset. Emitter Threshold 0.18, Silhouette Angle 5.0, Max Sample Luminance 0.10. The
+  Visual to Performance tier follows.
+- Menu: every Denoising setting is Expert. Directional Sky Map moves from Advanced to Basic.
+- Far cascades: a drop to dark is measured against the history's brightness, probe history has no trust when no history probe lies
+  on the surface, and uncertain motion can remove it. Less light trails over dark surfaces.
+- Compute build: without a fog capture profile, a fog estimate drives Layer attenuation.
+- Compute manifest: each pass binds only the textures its kernel reaches.
+- New: `tools/make_manifest.py` writes `manifest.ini` for download tools.
+
+## v4.7
+
+Light transport
+- New: Added Light Response (Expert, HDR & Color Range). The added light follows the slope of a tone curve instead of a plain sum,
+  so bright walls and the surroundings of lamps keep detail and colour. Highlight Rolloff fades out as it comes in.
+- Pickup Brightness Cap is applied after Emitter Boost and HDR Light Pickup; where the picture is near clipping, the emitter boost is
+  no longer compressed by it.
+- Multibounce and relit pickup read the GI with the cascade carries divided out, so carry gains no longer compound from frame to
+  frame (runaway between facing walls, scenes drifting to one hue). Multibounce stays active at full Relit Pickup Bias.
+- Cascade Level Energy Transfer is a gain on the farther light at each carried merge. Color Transfer is a von Kries adaptation whose
+  saturation stays bounded by the light being mixed.
+- Facing check: a front/back step for every hit stage. Facing Check Slope sets its sharpness, Bias the weight edge-on.
+- Surface Bounce Threshold follows the picture's average brightness. Relit reflectance is held at or below 0.9.
+- Burley is distinct from Lambert (the light direction is averaged over the probe's cell). New: Roughness From Detail.
+- Emitters are judged by their strongest channel against the scene average; flat emitters light the rays passing over them.
+- Depth separation is tighter head on and looser on grazing surfaces.
+
+Cascades, geometry and interface
+- `CRCGI_CASCADES` takes 4 to 8 (default 6).
+- Merge Visibility tests four quarters of the footprint, so grass and leaves block in part. New: Emitter Influence: Visibility.
+- Interpolation judges a group by how uneven it is; its later stages use six turning taps instead of four fixed ones.
+- Prep keeps a texel on last frame's nearer surface while that surface is still in its window (upscaler jitter at thin geometry).
+- The multibounce map gathers at two ranges.
+- Sunlight Rejection is removed; Emitter Influence: Occlusion takes its place and its early exits.
+- Off-Screen Canvas debug view in world-space mode is drawn from inside the cube map. Tooltips and the For Nerds tab updated.
+- On Direct3D 9 the effect says that it needs Direct3D 10 or newer (or DXVK).
+- New: `tests/scene/compiled/SceneTool.exe` to compare a shader with a path-traced reference; `build.py check` runs the math checks.
+
+Presets
+- All four quality presets: Bitmask Steps 4, Broad Steps 8, Denoise Iterations 5, Temporal Frames 16, Occlusion Temporal Frames 8;
+  Bitmask Slices 1, 1, 3, 4. The compiled add-ons were patched in place to these values.
+
+## v4.6
+
+*Replaced in v4.7 by the front/back facing check.*
+
+Fixes
+
+- Facing Check Bias above about 0.3 gave the back of a surface (and the probe's own) a weight, so it registered as a hit and blocked the
+  ray, and the nearest cascade seemed to cover every surface. The bias now counts in full only up to 0.225 for surfaces facing away; the
+  lift above it fades in on the front-facing side. At or below 0.225 the weight is identical to before.
+
+### Checked, not changed
+- Hemisphere pruning of the cascade rays: every cascade direction is already built in the probe's own front hemisphere
+  (`dot(D, n) = lz >= 0`; 0 of 26 million rays at or below -0.05), so there are no back-facing rays to skip and no saving to take there.
+  `PS_ProbeAvg0` takes a plain mean because the disc map is already cosine-distributed.
+
+## v4.5
+
+*The tolerance law below was changed in v4.7 and v4.8.*
+
+Merge visibility
+
+- Merge Visibility reads the depth pyramid along the merge segments on the coarse cascades: the nearest surface of a footprint a quarter
+  of the parent spacing wide (2, 4 or 8 texels), against the child probe's tangent plane (the plane's nearest depth in the footprint is
+  `|n . A| / (|n . ray| + |grad| . halfFootprint)`), so wide walls and steps block and a flat or sloped floor never blocks itself (0
+  false blocks in 17,601 random visible planes).
+- Merge Visibility Tolerance scales with the child's cascade: `kC = sat(c / 3)`, `tol * lerp(1, tol / 0.3, kC)`. The first merge is the
+  single-tap test as before. Chosen: the ramp, the tol^2 / 0.3 law and the quarter-spacing footprint.
+
+## v4.4
+
+*This transfer was replaced in v4.7.*
+
+Cascade energy and colour transfer
+
+- New setting: Cascade Level Color Transfer (Advanced, Colors & Temperature; 0.5 to 1.6), 1.2 by default (1 = unchanged). Bounce
+  Saturation now defaults to 0.5.
+- Cascade Level Energy Transfer and Color Transfer no longer multiply the parent's light. A merge solves the interval's radiative
+  transfer with its optical depth scaled: `L = (1 - a^(1/g)) S + a^(1/g) L_parent`, with `a` the share of rays the interval did not
+  block and `S` the light of what it hit. They move how far light reaches, not how bright an evenly lit space is (g = 1 is the plain
+  merge; an evenly lit field is unchanged to 1e-16 in the test). The colour transfer transports the chromaticity with its own depth at
+  the luminance of the energy result (the von Kries gain from the result's white to that light's white). The presets keep their values;
+  their look differs from the earlier gain.
+- Fix: that colour could leave the range of the two lights it mixed (a dark, saturated source lifted to a bright level: up to 5.8 % of
+  random cases at 1.6). The blend toward it now stops at the range's edge; the luminance is untouched.
+
+## v4.3
+
+Occlusion
+
+- New setting: Thin Feature Rejection (Advanced, Occlusion; 0 to 2, 1 = as before). It scales whether thin features receive contact
+  occlusion, whether they cast it and how readily a feature counts as thin.
+- The occlusion history tests a mismatching history depth against the range of the four cardinal depths it already reads while the
+  camera is still, at no extra reads.
+
+## v4.2
+
+*The allowance for escaped rays was removed in v4.8.*
+
+Cascade history
+
+- The far cascades' accumulation drops history where the colour changed at the same brightness, or the light went, so a moving object's
+  colour is not dragged over the surface it passed. Margins of a quarter of the brightness, scaled by Light Change Guard; a drop where
+  rays escaped is tolerated more. Skipped (half-rate) frames cannot be guarded: they trace nothing.
+
+## v4.1
+
+Upscaler and TAA jitter, handled where it shows
+
+- Removed the global depth-shift system: `CamDepthJitterResidual`, `CamDepthPatchCost`, `DepthJitterDelta`, `GetStabilizedLinearDepth`, the
+  depth term of `StillCameraFactor` and the group-shared memory of `CS_CamMotion` for it. The geometry reads the depth as it is.
+  CamState texel 5 `zw` is unused; `xy` (the colour's shift) is unchanged. `CS_CamMotion` does about 50 fewer depth taps per grid point.
+- Prep: the shade normal (cascade rays, parent merging and, through `CascadeNormalAt`, the contact occlusion) blends towards the normal of
+  the plane Prep already fits. Weight: Normal Smoothing Radius, down-weighted on thin features, silhouettes and low plane coverage, eased
+  across creases by Normal Smoothing Edge Stop; nothing with Smoothed Normals off. GeoFull keeps its crisp normal for the upsample, the
+  resolve and the silhouettes. The plane-to-normal formula was checked against random planes (error 1e-6 deg).
+- Temporal accumulation: with a still camera and a confident match, a history depth that mismatches the pixel is tested against the range
+  of the pixel's own 3 x 3 depths (sky left out) and the normal test eases by that range's width. Neighbours are read only where the
+  centre tap mismatches; where the range is just z the result is as before.
+- Probe tables: the same depth range over the probe's four lattice neighbours for the history validity and the four-probe history
+  weights, and the probe damping of the ray jitter stays off where that range explains the mismatch (a depth-only jitter keeps the R2
+  jitter active). Chosen: the 2-guard neighbour window and the 0.2 to 0.5 mismatch gate.
+
+At these stages (v4.1 to v4.6) the files still carried the v4.0 names. Constants marked "chosen" were not tuned on footage.
+
 ## v4.0
 
 - Default settings now match the supplied v4Def.ini: Intensity, BounceContrast, SaturationBoost, BlueFilterHue, RedFilter, OcclusionPenumbra, BroadRangeTexels, BroadStrength, OcclusionSurroundTexels, ContactBiasTexels, BitmaskSteps, BroadSteps, GIDistanceCutoff, OcclusionDistanceCutoff, ProximityCameraDistanceInfluence, OcclusionBlur, MotionRejection and CascadeReach changed. The Visual to Performance tier follows them, in the source and in all four add-on binaries.
@@ -424,7 +662,7 @@ the bitmask pass (structural, under 0.1 ms). A second GeoFull read in the bitmas
 
 ## v2.8 Beta
 
-Every change, its reason and its measurement: [REPORT_v2.8.md](REPORT_v2.8.md).
+Every change, its reason and its measurement: REPORT_v2.8.md (not included in this release).
 
 Rendering (`shader/CRCGI_v2_8_Beta.fx`, `compute_shader/CRCGI_v2_8_Beta.*`)
 - Visibility-bitmask Shadow in the manner of VBAO, with each sample's measured chord thickness as its back face, clipped at the probe's
@@ -462,7 +700,7 @@ Tests and tools
 
 ## v2.7 Beta
 
-Polish and cleanup toward v3. Every change, its reason and its measurement: [REPORT_v2.7.md](REPORT_v2.7.md).
+Polish and cleanup toward v3. Every change, its reason and its measurement: REPORT_v2.7.md (not included in this release).
 
 Rendering (`shader/CRCGI_v2_7_Beta.fx`, `compute_shader/CRCGI_v2_7_Beta.*`)
 - Remove escape-visibility shadowing and everything only it used: the near-visibility textures of cascades 1 and 2, their merge reads,
@@ -524,7 +762,7 @@ Tests and tools
 - Run only the requested denoise iterations. Filter escape shadows in the final denoise dispatch.
 - Default to 2 rays per cell, 3 denoise iterations, 5 thickness search steps, and 12 temporal frames. Start with both checkerboarding settings on.
 
-The archive is a test candidate. See [VERIFICATION.md](VERIFICATION.md) for measured scope and the open research items.
+The archive is a test candidate. See VERIFICATION.md (not included in this release) for measured scope and the open research items.
 
 ## v2.4 Beta
 
@@ -537,7 +775,7 @@ The archive is a test candidate. See [VERIFICATION.md](VERIFICATION.md) for meas
 - Add RGB hue controls, an advanced settings switch, and the converted Witcher 3 PALM preset.
 - Add optional GI and shadow checkerboarding. Swap cascade, GI, and contact history textures to remove extra copies.
 
-See [VERIFICATION.md](VERIFICATION.md) for the current test results.
+See VERIFICATION.md (not included in this release) for the current test results.
 
 ## v2.3 Beta
 

@@ -40,7 +40,7 @@ namespace crcgi
 		if (passes.empty())
 		{
 			const std::string why = _compute.why_not_running();
-			ImGui::TextColored(ImVec4(1.0f, 0.7f, 0.25f, 1.0f), "No passes yet%s%s", why.empty() ? "" : ": CRCGI v4.0 does not run: ", why.c_str());
+			ImGui::TextColored(ImVec4(1.0f, 0.7f, 0.25f, 1.0f), "No passes yet%s%s", why.empty() ? "" : ": CRCGI v5.0 does not run: ", why.c_str());
 			return;
 		}
 		std::map<std::string, double> ms;

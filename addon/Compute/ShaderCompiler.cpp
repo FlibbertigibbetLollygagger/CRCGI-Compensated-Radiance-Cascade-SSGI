@@ -118,6 +118,28 @@ namespace crcgi
 		}
 	}
 
+	// Files kept of a cache folder that goes out of date: about five sets of kernels.
+	constexpr size_t kKeptKernels = 250;
+
+	static void keep_newest(const std::filesystem::path &folder, size_t count)
+	{
+		std::error_code ec;
+		std::vector<std::pair<std::filesystem::file_time_type, std::filesystem::path>> files;
+		for (std::filesystem::directory_iterator it(folder, ec), end; !ec && it != end; it.increment(ec))
+			if (it->path().extension() == ".bin")
+			{
+				std::error_code te;
+				const auto time = it->last_write_time(te);
+				if (!te)
+					files.emplace_back(time, it->path());
+			}
+		if (files.size() <= count)
+			return;
+		std::sort(files.begin(), files.end(), [](const auto &a, const auto &b) { return a.first > b.first; });
+		for (size_t i = count; i < files.size(); ++i)
+			std::filesystem::remove(files[i].second, ec);
+	}
+
 	ShaderCompiler::ShaderCompiler() : _native(std::make_unique<Native>())
 	{
 	}
@@ -230,7 +252,7 @@ namespace crcgi
 
 	bool ShaderCompiler::compile_all(const std::string &source, const std::string &source_name, const std::vector<std::pair<std::string, std::string>> &defines,
 		const std::vector<KernelRequest> &kernels, const ConstantLayout &layout, std::vector<CompiledKernel> &out, std::string &log,
-		unsigned max_workers, const std::atomic<bool> *cancel) const
+		unsigned max_workers, const std::atomic<bool> *cancel, const std::string &cache_folder) const
 	{
 		out.assign(kernels.size(), {});
 		std::vector<std::string> logs(kernels.size());
@@ -243,7 +265,7 @@ namespace crcgi
 		auto attempt = [&](size_t i) {
 			try
 			{
-				ok[i] = compile_one(source, source_name, defines, kernels[i], layout, true, out[i], logs[i]);
+				ok[i] = compile_one(source, source_name, defines, kernels[i], layout, true, cache_folder, out[i], logs[i]);
 			}
 			catch (const std::bad_alloc &)
 			{
@@ -259,6 +281,10 @@ namespace crcgi
 			}
 		};
 		auto work = [&]() {
+#ifdef _WIN32
+			if (cancel != nullptr)
+				SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);     // in the background: the game's threads go first
+#endif
 			for (size_t i; (i = next.fetch_add(1)) < kernels.size();)
 			{
 				if (cancel != nullptr && cancel->load())
@@ -301,14 +327,17 @@ namespace crcgi
 			if (!ok[i])
 			{
 				all = false;
+				out[i].code.clear();
 				log += kernels[i].entry + ": " + logs[i] + "\n";
 			}
 		}
+		if (!cache_folder.empty() && !_cache_dir.empty())
+			keep_newest(_cache_dir / cache_folder, kKeptKernels);
 		return all;
 	}
 
 	bool ShaderCompiler::compile_one(const std::string &source, const std::string &source_name, const std::vector<std::pair<std::string, std::string>> &defines,
-		const KernelRequest &k, const ConstantLayout &layout, bool check_layout, CompiledKernel &out, std::string &log) const
+		const KernelRequest &k, const ConstantLayout &layout, bool check_layout, const std::string &cache_folder, CompiledKernel &out, std::string &log) const
 	{
 		std::vector<std::pair<std::string, std::string>> all = defines;
 		all.emplace_back("USE_WAVE_INTRINSICS", (_target == ShaderTarget::dxbc_cs_5_0 || _target == ShaderTarget::glsl_430) ? "0" : "1");
@@ -333,10 +362,16 @@ namespace crcgi
 				key = fnv1a64_str(n + "=" + v + ";", key);
 		for (const ConstantField &f : layout.fields)
 			key = fnv1a64_str(f.name + "@" + std::to_string(f.offset), key);
-		const std::filesystem::path cached = _cache_dir.empty() ? std::filesystem::path() : _cache_dir / (hex64(key) + ".bin");
+		const std::filesystem::path cached = _cache_dir.empty() ? std::filesystem::path() :
+			(cache_folder.empty() ? _cache_dir : _cache_dir / cache_folder) / (hex64(key) + ".bin");
 		if (!cached.empty() && read_file(cached, out.code))
 		{
 			out.from_cache = true;
+			if (!cache_folder.empty())
+			{
+				std::error_code ec;
+				std::filesystem::last_write_time(cached, std::filesystem::file_time_type::clock::now(), ec);     // still in use: kept
+			}
 			return true;
 		}
 

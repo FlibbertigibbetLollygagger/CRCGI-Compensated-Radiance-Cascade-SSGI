@@ -31,7 +31,7 @@ namespace crcgi
 		{ "CRCGI_PACK_CASCADES", "Compact cascade textures", "Cascade textures sized per level instead of padded to the farthest tile: less memory and memory traffic. Compare against the unpacked path on your GPU.", true },
 	};
 	const CompileOption kOptional[] = {
-		{ "CRCGI_FP16", "FP16 colour sums", "The colour sums of the filters (the GI's a-trous denoise and upsample, the Occlusion's blur) as 16-bit floats (min16float). Faster on GPUs with fast 16-bit maths (most AMD and recent NVIDIA, Intel Arc); other GPUs and drivers run them in 32 bits, so it never fails. Depth, positions, UVs, the camera, filter weights and variances stay 32-bit. Small differences in the darkest and brightest light; compare before keeping it.", false },
+		{ "CRCGI_FP16", "FP16 colour, normals and weights", "Colour, normals, edge weights and visibility as 16-bit floats (min16float) in the motion search, the cascades' rays and history, the probe averages, the GI's history, denoise and upsample, and the Occlusion's history, blur, surround and upsample. Meant for GPUs that run 16-bit maths faster than 32-bit (AMD from Vega on, NVIDIA Turing, Intel); others gain nothing: on an RTX 3050 it measured about 1 % slower. Depth, positions, UVs, the camera and variances stay 32-bit. Small differences, up to 2/255 in the test scenes; compare the time and the picture before keeping it.", false },
 		{ "CRCGI_ROW_GROUPS", "16 x 4 thread groups", "The full-resolution and contact passes run 16 x 4 thread groups instead of 8 x 8. Same picture; which shape is faster depends on the GPU.", false },
 		{ "CRCGI_TILE_FLOW", "Tiled motion search", "The motion search reads luminance and depth from group-shared tiles where the divisor allows. Check fine motion after enabling.", false },
 		{ "CRCGI_TILE_ATROUS", "Tiled early GI denoise", "The first two GI denoise passes read their taps from group-shared tiles (integer tap spacing only). Same picture.", false },
@@ -53,6 +53,7 @@ namespace crcgi
 			_compute.precompile(runtime, kEffectFile, variants);
 		}
 		quality_settings_panel(runtime, { kComputeTarget }, _compute.precompile_state(),
+			[this, runtime]() { _depth_setup.draw(runtime, { kEffectFile }); },
 			[this](bool on) { set_runtime_switch(kGICheckerboarding, on); }, _compute.optimization(kGICheckerboarding));
 		// Keep controls reachable even before the first timing sample.
 		auto show_timings = [&]() {
@@ -62,7 +63,7 @@ namespace crcgi
 				// Say exactly where it stops.
 				const std::string why = _compute.why_not_running();
 				if (!why.empty())
-					ImGui::TextColored(ImVec4(1.0f, 0.7f, 0.25f, 1.0f), "Nothing to measure: CRCGI v4.0 does not run: %s", why.c_str());
+					ImGui::TextColored(ImVec4(1.0f, 0.7f, 0.25f, 1.0f), "Nothing to measure: CRCGI v5.0 does not run: %s", why.c_str());
 				else if (!t.heap)
 					ImGui::TextColored(ImVec4(1.0f, 0.45f, 0.3f, 1.0f), "ReShade could not create GPU timestamp queries on this device.");
 				else if (t.frequency == 0)
@@ -82,7 +83,7 @@ namespace crcgi
 				copy_report_button();
 				return;
 			}
-			ImGui::Text("GPU time of CRCGI v4.0: %.2f ms (average), %.2f ms (last frame)", t.total_ms, t.last_ms);
+			ImGui::Text("GPU time of CRCGI v5.0: %.2f ms (average), %.2f ms (last frame)", t.total_ms, t.last_ms);
 			help("Measured with GPU timestamps from right before the compute passes to the end of the effect's own passes, averaged over "
 			     "real frames. Frames made by frame generation run nothing and are not counted.");
 			ImGui::Text("Frames rendered by the game: %llu, generated (skipped): %llu, presented: %.1f per second",
@@ -170,6 +171,20 @@ namespace crcgi
 			for (const ManifestStatus &m : _compute.manifest_status())
 				if (m.state == "running" && m.pass_groups > 0)
 					ImGui::TextDisabled("Last frame: %zu barrier groups.", m.pass_groups);
+			bool built_in = _compute.optimization(kBuiltInSettings);
+			if (ImGui::Checkbox("CPU Offload: build the settings into the kernels", &built_in))
+				set_runtime_switch(kBuiltInSettings, built_in);
+			help("Hands the maths that depends on your settings alone (tonemapper curves, camera values, filter weights, every branch on a "
+			     "setting) to the CPU. Once the settings have not changed for two seconds, the add-on compiles the kernels again with "
+			     "those values as constants, on two background threads below the game's priority, and runs them instead. The GPU then "
+			     "no longer computes these for every pixel, and code your settings switch off is gone. 9 to 12 % less GPU time measured "
+			     "on an RTX 3050 Laptop at 1080p; the picture differs by at most one step in 255, in under 0.3 % of the values.\n\n"
+			     "Changing a setting goes back to the normal kernels at once. Each new set of settings costs the CPU up to a few "
+			     "minutes of compiling (cached on disk, the newest sets are kept), so leave it off on a weak CPU or while you are "
+			     "still adjusting. Not part of the optimization presets: it depends on your CPU.");
+			for (const ManifestStatus &m : _compute.manifest_status())
+				if (built_in && !m.built_in.empty())
+					ImGui::TextDisabled("%s", m.built_in.c_str());
 			ImGui::TextDisabled("The runtime switches are kept for this game (ReShade.ini, [%s]).", kConfigSection);
 		}
 
@@ -215,112 +230,22 @@ namespace crcgi
 			runtime->save_current_preset();
 			runtime->reload_effect_next_frame(effect);
 		}
-		if (ImGui::CollapsingHeader("Optimization presets"))
-			optimization_presets(runtime);
-		ImGui::Separator();
-
-	}
-
-	void OverlayUI::optimization_presets(effect_runtime *runtime)
-	{
-		ImGui::TextWrapped("Export the quality definitions, GI checkerboarding and compiled switches in an INI file. "
-		                   "Share the ReShade preset too for slider values.");
-		const std::filesystem::path folder = _addon_dir / "CRCGI_Optimization_Presets";
-		if (ImGui::Button("Export optimization preset"))
+		if (ImGui::CollapsingHeader("Optimization presets", ImGuiTreeNodeFlags_DefaultOpen))
 		{
-			OptimizationPreset p;
-			p.game = _profile.game;
-			for (uint32_t f : { kGICheckerboarding, kGroupPasses })
-				if (_compute.optimization(f))
-					p.runtime |= f;
+			OptimizationPresets::Definitions switches;
 			auto add = [&](const CompileOption *list, size_t n) {
 				for (size_t i = 0; i < n; ++i)
 				{
 					std::string value;
-					const bool defined = effective_definition(runtime, kEffectFile, list[i].name, value);
-					p.compiled[list[i].name] = (defined ? value != "0" : list[i].default_on) ? "1" : "0";
+					const bool defined = effective_definition(runtime, effect, list[i].name, value);
+					switches.emplace_back(list[i].name, (defined ? value != "0" : list[i].default_on) ? "1" : "0");
 				}
 			};
 			add(kDefaultOn, std::size(kDefaultOn));
 			add(kOptional, std::size(kOptional));
-			for (const auto &[key, value] : current_scalers(runtime, kComputeTarget))
-				p.compiled[key] = value;
-			const std::filesystem::path out = optimization_preset_path(_addon_dir, p.game);
-			std::string err;
-			if (save_optimization_preset(out, p, err))
-			{
-				ImGui::SetClipboardText(utf8(out).c_str());
-				_preset_message = "Exported to " + utf8(out) + " (path copied to the clipboard)";
-				_preset_error = false;
-			}
-			else
-			{
-				_preset_message = err;
-				_preset_error = true;
-			}
-		}
-		help("Writes CRCGI_Optimization_Presets\\<game>_<date>.ini next to the add-on.");
-
-		// The presets already in the folder, newest first, to pick one without typing its path.
-		std::vector<std::filesystem::path> found;
-		{
-			std::error_code ec;
-			for (std::filesystem::directory_iterator it(folder, ec), end; !ec && it != end; it.increment(ec))
-				if (it->path().extension() == ".ini")
-					found.push_back(it->path());
-			std::sort(found.begin(), found.end(), [](const auto &a, const auto &b) { return a.filename() > b.filename(); });
-		}
-		if (!found.empty())
-		{
-			ImGui::SetNextItemWidth(-220.0f);
-			if (ImGui::BeginCombo("##presets", "Presets in the folder"))
-			{
-				for (const std::filesystem::path &f : found)
-					if (ImGui::Selectable(utf8(f.filename()).c_str()))
-						std::snprintf(_preset_path, sizeof(_preset_path), "%s", utf8(f).c_str());
-				ImGui::EndCombo();
-			}
-		}
-		ImGui::SetNextItemWidth(-220.0f);
-		ImGui::InputTextWithHint("##preset", "path of a preset (.ini)", _preset_path, sizeof(_preset_path));
-		ImGui::SameLine();
-		if (ImGui::Button("Paste##preset"))
-			paste_into(_preset_path, sizeof(_preset_path));
-		ImGui::SameLine();
-		if (ImGui::Button("Import##preset"))
-		{
-			OptimizationPreset p;
-			std::string err;
-			const std::string path = clean_path_text(_preset_path);
-			if (load_optimization_preset(path_from_utf8(path), p, err))
-			{
-				if (p.runtime_present & kGICheckerboarding)
-					set_runtime_switch(kGICheckerboarding, (p.runtime & kGICheckerboarding) != 0);
-				for (const auto &[name, value] : p.compiled)
-					runtime->set_preprocessor_definition_for_effect(kEffectFile, name.c_str(), value.c_str());
-				if (!p.compiled.empty())
-				{
-					runtime->save_current_preset();
-					runtime->reload_effect_next_frame(kEffectFile);
-				}
-				_preset_message = "Imported " + utf8(path_from_utf8(path).filename()) + " (" + std::to_string(p.compiled.size()) +
-					" compiled switches" + (p.game.empty() ? std::string() : ", made for " + p.game) + ")";
-				_preset_error = false;
-			}
-			else
-			{
-				_preset_message = err;
-				_preset_error = true;
-			}
-		}
-		help("Sets every switch the preset lists (the others stay as they are); compiled switches reload the effect. A preset may only "
-		     "set CRCGI_ switches to whole numbers: anything else in the file is refused.");
-		if (!_preset_message.empty())
-		{
-			if (_preset_error)
-				ImGui::TextColored(ImVec4(1.0f, 0.4f, 0.3f, 1.0f), "%s", _preset_message.c_str());
-			else
-				ImGui::TextWrapped("%s", _preset_message.c_str());
+			_presets.draw(runtime, kComputeTarget, switches, [this](bool on) { set_runtime_switch(kGICheckerboarding, on); },
+				_compute.optimization(kGICheckerboarding));
 		}
 	}
+
 }
