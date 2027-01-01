@@ -49,6 +49,9 @@ float3 OctDecode(float2 e)
     return float3(n.xy, -n.z);
 }
 
+// pow for a weight in 0..1 at rc precision, with PowN's fast paths.
+rc_float PowNRc(rc_float x, float p) { return (p == 1.0) ? x : ((p == 2.0) ? x * x : rc_float(pow(x, rc_float(p)))); }
+
 // The screen pixel GeoFull texel t stands for: the pixel under the texel's centre (exact integer arithmetic, so every pass agrees).
 int2 GeoSource(int2 t) { return ((2 * t + 1) * int2(BUFFER_WIDTH, BUFFER_HEIGHT)) / (2 * int2(GEO_W, GEO_H)); }
 
@@ -236,15 +239,35 @@ float3 SmoothRebuiltNormal(float2 uv, float3 pc, float3 n)
 {
     static const float2 OFFS[4] = { float2(1, 0), float2(-1, 0), float2(0, 1), float2(0, -1) };
     float tanSil = tan(SilhouetteAngle * (RC_PI / 180.0));
-    float nsr = NormalSmoothTexels * RC_DIV;                 // texels -> screen pixels
+    float nsr = max(floor(NormalSmoothTexels * RC_DIV + 0.5), 1.0);   // texels -> whole screen pixels
     float2 o = ReShade::PixelSize * nsr;
     float foot = max(TexelSizeFull(pc.z) * max(nsr, 1.0), 1e-6);
     float3 sum = n;
+    float4 zn;
+    [unroll]
+    for (int t = 0; t < 4; t++)
+        zn[t] = max(GetLinearDepth(uv + o * OFFS[t]), 1e-4);
+    // A flat or gently curved surface: all four neighbours lie on this pixel's tangent plane (within a tenth of the footprint). The
+    // slopes across the whole cross are then the average of the normals along it, from depths twice the radius apart, so steadier
+    // than four more 3 x 3 fits and without their 32 depth reads.
+    float4 wn = rcp(zn);                                       // inverse depth: linear across the screen on a plane
+    float wc = rcp(pc.z);
+    float2 bend = float2(abs(wn.x + wn.y - 2.0 * wc), abs(wn.z + wn.w - 2.0 * wc)) * 0.5 * pc.z * pc.z;
+    [branch]
+    if (max(bend.x, bend.y) < 0.1 * foot && max(max(zn.x, zn.y), max(zn.z, zn.w)) < SkyDepthThreshold)
+    {
+        float2 th = TanHalf();
+        float2 g = float2(wn.x - wn.y, wn.z - wn.w) / (2.0 * nsr) * 0.5 * float2(BUFFER_WIDTH, BUFFER_HEIGHT);
+        float3 wide = float3(g / th, wc - dot(g, uv * 2.0 - 1.0));
+        wide = normalize(wide);
+        wide = dot(wide, pc) > 0.0 ? -wide : wide;
+        return normalize(n + 4.0 * wide);
+    }
     [unroll]
     for (int i = 0; i < 4; i++)
     {
         float2 u = uv + o * OFFS[i];
-        float z = max(GetLinearDepth(u), 1e-4);
+        float z = zn[i];
         if (z < SkyDepthThreshold)                             // the sky has no surface to average
         {
             // (an if-block, not 'continue': Direct3D's compiler cannot unroll a loop whose body ends early)
@@ -260,3 +283,50 @@ float3 SmoothRebuiltNormal(float2 uv, float3 pc, float3 n)
     return (dot(sum, sum) > 1e-12) ? normalize(sum) : n;
 }
 
+// ----------------------------------------------------------------------------
+// The cube map of the world-space canvas. Faces +X -X +Y / -Y +Z -Z, side by side.
+// ----------------------------------------------------------------------------
+float2 CubeUV(float3 d)
+{
+    float3 a = abs(d);
+    float2 q;
+    float2 cell;
+    if (a.z >= a.x && a.z >= a.y)
+    {
+        q = d.xy / a.z;
+        cell = float2(d.z > 0.0 ? 1.0 : 2.0, 1.0);
+    }
+    else if (a.x >= a.y)
+    {
+        q = d.yz / a.x;
+        cell = float2(d.x > 0.0 ? 0.0 : 1.0, 0.0);
+    }
+    else
+    {
+        q = d.xz / max(a.y, 1.0e-20);
+        cell = (d.y > 0.0) ? float2(2.0, 0.0) : float2(0.0, 1.0);
+    }
+    const float edge = 0.5 / float(CUBE_FACE);
+    return (cell + clamp(q * 0.5 + 0.5, edge, 1.0 - edge)) / float2(3.0, 2.0);
+}
+
+float3 CubeDirection(float2 uv)
+{
+    float2 p = uv * float2(3.0, 2.0);
+    float2 cell = floor(p);
+    float2 q = (p - cell) * 2.0 - 1.0;
+    int face = int(cell.x) + 3 * int(cell.y);
+    float3 d = (face == 0) ? float3(1.0, q) : ((face == 1) ? float3(-1.0, q)
+             : ((face == 2) ? float3(q.x, 1.0, q.y) : ((face == 3) ? float3(q.x, -1.0, q.y)
+             : ((face == 4) ? float3(q, 1.0) : float3(q, -1.0)))));
+    return normalize(d);
+}
+
+float4 CamPoseAt(int i)     { return tex2Dlod(sCamPose, float4((float(i) + 0.5) / 3.0, 0.5, 0, 0)); }
+float4 CamPosePrevAt(int i) { return tex2Dlod(sCamPosePrev, float4((float(i) + 0.5) / 3.0, 0.5, 0, 0)); }
+float3 QuatRotate(float4 q, float3 v)   { float3 t = 2.0 * cross(q.xyz, v); return v + q.w * t + cross(q.xyz, t); }
+float3 QuatUnrotate(float4 q, float3 v) { return QuatRotate(float4(-q.xyz, q.w), v); }
+float4 QuatMul(float4 a, float4 b)      { return float4(a.w * b.xyz + b.w * a.xyz + cross(a.xyz, b.xyz), a.w * b.w - dot(a.xyz, b.xyz)); }
+
+float  PackOcclusion(float2 o)   { float2 q = floor(saturate(o) * 31.0 + 0.5); return q.x * 32.0 + q.y; }
+float2 UnpackOcclusion(float v)  { float h = floor(v / 32.0); return float2(h, v - 32.0 * h) / 31.0; }

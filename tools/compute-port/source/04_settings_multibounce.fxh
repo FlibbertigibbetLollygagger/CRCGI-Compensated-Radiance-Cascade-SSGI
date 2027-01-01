@@ -29,7 +29,7 @@ uniform float MultibounceAlbedo <
     ui_tooltip = "How much light an average surface reflects. It is combined with "
                  "each surface's own colour, after the colour of the light on it is divided out, so a white wall under red light bounces "
                  "red light, not ever redder light. Higher = more bounce, lower = it settles sooner and rooms fill less.";
-> = 0.3;
+> = 0.5;
 
 uniform int MultibounceFromCascade <
     ui_category = "Multibounce"; ui_category_closed = true;
@@ -45,7 +45,7 @@ uniform float MultibounceSpread <
     ui_label = "Multibounce Spread";
     ui_tooltip = "How wide the bounce is read around a hit. It follows the width of the ray that found the hit (near hits tight, far "
                  "hits broad). 1 = matched to the ray, lower = sharper, higher = broader and slower to build up.";
-> = 0.8;
+> = 1.15;
 
 uniform float MultibounceSurfaceMatch <
     ui_category = "Multibounce"; ui_category_closed = true;
@@ -55,7 +55,7 @@ uniform float MultibounceSurfaceMatch <
                  "and not by blur. 0 = plain read.\n"
                  "Only used with CRCGI_SECONDARY_DIVISOR 0. With the map version (any other value) the bounce is weighted by depth only "
                  "and this does nothing.";
-> = 0.5;
+> = 0.35;
 
 // ============================================================================
 // SECTION: Bounce Shaping
@@ -69,7 +69,7 @@ uniform float BounceContrast <
     ui_tooltip = "Evens out or widens the gap between weak and strong bounce, around Bounce Curve Pivot. 1 = off. Below 1 weak bounce is "
                  "lifted and strong bounce reduced (rooms look more even). Above 1 weak gets weaker and strong stronger. The overall "
                  "average stays about the same.";
-> = 1.0;
+> = 1.1;
 
 uniform float BouncePivot <
     ui_category = "Bounce Shaping"; ui_category_closed = true;
@@ -77,7 +77,7 @@ uniform float BouncePivot <
     ui_label = "Bounce Curve Pivot";
     ui_tooltip = "The bounce level the contrast curve leaves unchanged. Bounce brighter than this counts as strong, dimmer as weak. Set "
                  "it near your typical bounce level (Debug View > Bounce Only, no sky). Does nothing while Bounce Contrast Curve is 1.";
-> = 0.08;
+> = 0.225;
 
 uniform float BounceMaxGain <
     ui_category = "Bounce Shaping"; ui_category_closed = true;
@@ -94,12 +94,30 @@ uniform float BounceMaxGain <
 
 uniform float SaturationBoost <
     ui_category = "Colors & Temperature"; ui_category_closed = true;
-    ui_type = "slider"; ui_min = 0.0; ui_max = 2.4;
+    ui_type = "slider"; ui_min = -1.0; ui_max = 2.4;
     ui_label = "Bounce Saturation";
-    ui_tooltip = "Colour saturation of the bounce light before it is added. 0 = as picked up. Raising it makes coloured surfaces tint "
+    ui_tooltip = "Colour saturation of the bounce light before it is added. 0 = as picked up, below 0 takes "
+                 "colour out (-1 = grey light). Raising it makes coloured surfaces tint "
                  "their surroundings more (colour bleeding). It shapes only what is shown, never the light that bounces again, so it "
                  "cannot build up from frame to frame. The top of the range is very strong, go in small steps.";
-> = 0.6;
+> = 0.33;
+
+uniform float GITemperature <
+    ui_category = "Colors & Temperature"; ui_category_closed = true;
+    ui_type = "slider"; ui_min = -1.0; ui_max = 1.0;
+    ui_label = "Color Temperature (cool / warm)";
+    ui_tooltip = "Shifts the added light warm (above 0) or cool (below 0). 0 = off; +1 / -1 move red and blue by 15 % in opposite "
+                 "directions. Only the GI and the sky light change, never the game's own image.";
+> = 0.0;
+
+uniform float MergeColorCarry <
+    ui_category = "Colors & Temperature"; ui_category_closed = true;
+    ui_type = "slider"; ui_min = 0.5; ui_max = 1.6; ui_step = 0.005;
+    ui_label = "Cascade Level Color Transfer";
+    ui_tooltip = "Color bleeding across cascade merges, as a von Kries adaptation: the merged light adapts toward the white of its colourful "
+                 "parts, at its own brightness and in proportion to the share of light they make up. It cannot get more saturated than "
+                 "what is in the scene. 1 = physical merge; above 1 more bleeding, below 1 greyer.";
+> = 1.1;
 
 uniform float BlueFilter <
     ui_category = "Colors & Temperature"; ui_category_closed = true;
@@ -115,7 +133,7 @@ uniform float BlueFilterHue <
     ui_label = "Blue Filter Hue";
     ui_tooltip = "The hue the blue filter targets, on the 0-1 colour wheel (0 red, 0.17 yellow, 0.33 green, 0.5 cyan, 0.67 blue, 0.83 "
                  "magenta). Does nothing while Blue Light Filter is 0.";
-> = 0.67;
+> = 0.75;
 
 uniform float BlueFilterWidth <
     ui_category = "Colors & Temperature"; ui_category_closed = true;
@@ -145,7 +163,7 @@ uniform float RedFilterWidth <
     ui_type = "slider"; ui_min = 0.02; ui_max = 0.5;
     ui_label = "Red Filter Hue Width";
     ui_tooltip = "How far around its hue the red filter reaches (0-0.5). Does nothing while Red Light Filter is 0.";
-> = 0.28;
+> = 0.4;
 
 uniform float GreenFilter <
     ui_category = "Colors & Temperature"; ui_category_closed = true;
@@ -174,10 +192,12 @@ uniform float AlbedoResponse <
     ui_category = "Colors & Temperature"; ui_category_closed = true;
     ui_type = "slider"; ui_min = 0.0; ui_max = 1.0; ui_step = 0.01;
     ui_label = "Surface Albedo Response";
-    ui_tooltip = "Makes the GI follow the surface's own colour. 0 = the GI is added as plain light. Higher = darker parts of a surface "
-                 "(mortar, dirt, seams) receive less GI and coloured surfaces take coloured light.\n"
-                 "The albedo is estimated from the image (colour relative to the surrounding surface).";
-> = 0.35;
+    ui_tooltip = "Makes the GI follow the surface's own reflectance. 1 = the light is reflected by the surface's estimated colour and "
+                 "detail, as in reality: coloured surfaces keep their colour and dark ones stay dark. 0 = the GI is added as plain light, "
+                 "which lays a grey veil over dark and coloured surfaces.\n"
+                 "The reflectance is estimated from the image (the pixel's colour, and its brightness relative to the surface around "
+                 "it), so it only carries the detail the picture already has and never sharpens it.";
+> = 1.0;
 
 // The size of the red / blue shift at GI Color Temperature +1 or -1 (no longer a setting).
 static const float TemperatureStrength = 0.15;

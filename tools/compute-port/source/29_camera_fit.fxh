@@ -15,6 +15,8 @@
 // camera cut) the measurement is uncertain or skipped and the estimate keeps its last value.
 // ----------------------------------------------------------------------------
 
+#define CAM_DETAIL 0.02   // the patch difference one pixel off, relative to brightness squared, that counts as full texture
+
 // Zero-mean squared difference of a 5 x 5 patch (one effect-resolution texel apart) of this frame at 'lc' with last frame's at uvP:
 // insensitive to an exposure change.
 float CamPatchCost(float lc[25], float mc, float2 uvP, float2 step)
@@ -42,10 +44,33 @@ float CamPatchCost(float lc[25], float mc, float2 uvP, float2 step)
     return c * 0.04;
 }
 
-// One grid point: the motion there, searched again within 5 pixels of the flow (the flow is coarse, 2 pixels, and less certain
+// The brightness gradients of a 5 x 5 patch as a matrix (xx, yy, xy), relative to its brightness squared: how much the patch differs
+// from itself moved a little, per direction.
+float3 CamGradients(float l[25], float m)
+{
+    float3 t = float3(0, 0, 0);
+    [unroll]
+    for (int k = 0; k < 16; k++)
+    {
+        int o = (k / 4) * 5 + k % 4;
+        float gx = l[o + 1] - l[o] + l[o + 6] - l[o + 5];
+        float gy = l[o + 5] - l[o] + l[o + 6] - l[o + 1];
+        t += float3(gx * gx, gy * gy, gx * gy);
+    }
+    return t / max(m * m, 1.0e-4);
+}
+
+// A distance in pixels that counts only as far as the patch tells the two places apart: along an edge everything is the same place.
+float CamApart(float2 o, float2 n, float across)
+{
+    float a = dot(o, n), b = dot(o, float2(-n.y, n.x));
+    return sqrt(a * a + b * b * across);
+}
+
+// One grid point: the motion at the best place of its cell to measure one (a corner before an edge before nothing), searched again within 5 pixels of the flow (the flow is coarse, 2 pixels, and less certain
 // near the screen's edges, where the field of view shows most), then refined to a fraction of a
 // pixel (a parabola through the patch difference one pixel either side, per axis). Its weight: texture to lock onto, a clearly best
-// match, both positions on screen. Also its inverse depth.
+// match, both positions on screen.
 float4 PS_CamSamples(float4 pos : SV_Position, float2 uv : TexCoord) : SV_Target
 {
     if (!GeometryOn())
@@ -53,10 +78,46 @@ float4 PS_CamSamples(float4 pos : SV_Position, float2 uv : TexCoord) : SV_Target
     // Always measured (144 points, a few dozen reads each): the frame's sub-pixel shift (CamJitter) needs it even when nothing reads
     // the field of view's fit.
     float2 px = ReShade::PixelSize;
-    float4 f = tex2Dlod(sFlow0, float4(uv, 0, 0));
     float2 step = RC_DIV * px;
+    float place = 12.0, corner = -1.0, across = 0.0;
+    float2 n = float2(1, 0);
     float lc[25];
-    float mc = 0.0;
+    float mc;
+    [loop]
+    for (int c0 = 0; c0 < 25; c0++)
+    {
+        float4 at = float4(0, 0, float(c0), 0);
+        // Past a clear corner more contrast says nothing: the place nearer the middle of the cell then wins (well spread points).
+        float2 nq;
+        float aq;
+        float2 q = CamPoint(uv, at, nq, aq);
+        mc = 0.0;
+        [unroll]
+        for (int i0 = 0; i0 < 25; i0++)
+        {
+            lc[i0] = tex2Dlod(sLuma, float4(q + float2(float(i0 % 5 - 2), float(i0 / 5 - 2)) * step, 0, 0)).r;
+            mc += lc[i0] * 0.04;
+        }
+        float3 t = CamGradients(lc, mc);
+        float d = sqrt((t.x - t.y) * (t.x - t.y) + 4.0 * t.z * t.z);
+        float hi = 0.5 * (t.x + t.y + d), lo = 0.5 * (t.x + t.y - d);
+        float2 off = (q - uv) * float2(CAM_GRID_W, CAM_GRID_H);
+        float e0 = (min(lo, 0.5) + 0.1 * min(hi, 0.5)) * (1.0 - dot(off, off));
+        if (e0 > corner)
+        {
+            corner = e0;
+            place = float(c0);
+            across = saturate(lo / max(hi, 1.0e-9));
+            float turn = (d > 1.0e-9) ? 0.5 * atan2(2.0 * t.z, t.x - t.y) : 0.0;           // the direction of the larger change
+            n = float2(cos(turn), sin(turn));
+        }
+    }
+    float4 at0 = float4(0, 0, place, 0);
+    float2 nq0;
+    float aq0;
+    uv = CamPoint(uv, at0, nq0, aq0);
+    float4 f = tex2Dlod(sFlow0, float4(uv, 0, 0));
+    mc = 0.0;
     [unroll]
     for (int j = 0; j < 5; j++)
     {
@@ -82,12 +143,12 @@ float4 PS_CamSamples(float4 pos : SV_Position, float2 uv : TexCoord) : SV_Target
             float c = CamPatchCost(lc, mc, uvF + o * px, step);
             if (c < best)
             {
-                if (max(abs(o.x - bo.x), abs(o.y - bo.y)) > 2.5)
+                if (CamApart(o - bo, n, across) > 2.5)
                     second = best;
                 best = c;
                 bo = o;
             }
-            else if (c < second && max(abs(o.x - bo.x), abs(o.y - bo.y)) > 2.5)
+            else if (c < second && CamApart(o - bo, n, across) > 2.5)
                 second = c;
         }
     }
@@ -106,25 +167,40 @@ float4 PS_CamSamples(float4 pos : SV_Position, float2 uv : TexCoord) : SV_Target
         }
     }
     float2 uvP = uvF + bo * px;
-    if (any(uvP < 0.02) || any(uvP > 0.98) || max(abs(bo.x), abs(bo.y)) > 4.5)
+    if (any(uvP < 0.02) || any(uvP > 0.98) || CamApart(bo, n, across) > 4.5)
         return float4(0, 0, 0, 0);                   // off screen, or the best match is at the edge of the search
     float cxm = CamPatchCost(lc, mc, uvP - float2(px.x, 0), step);
     float cxp = CamPatchCost(lc, mc, uvP + float2(px.x, 0), step);
     float cym = CamPatchCost(lc, mc, uvP - float2(0, px.y), step);
     float cyp = CamPatchCost(lc, mc, uvP + float2(0, px.y), step);
-    float2 curv = float2(cxm + cxp - 2.0 * best, cym + cyp - 2.0 * best);
-    float2 e = float2(curv.x > 1.0e-9 ? 0.5 * (cxm - cxp) / curv.x : 0.0, curv.y > 1.0e-9 ? 0.5 * (cym - cyp) / curv.y : 0.0);
-    e = clamp(e, -0.5, 0.5);
+    float cd1 = CamPatchCost(lc, mc, uvP + px, step) + CamPatchCost(lc, mc, uvP - px, step) - 2.0 * best;
+    float cd2 = CamPatchCost(lc, mc, uvP + float2(px.x, -px.y), step) + CamPatchCost(lc, mc, uvP - float2(px.x, -px.y), step) - 2.0 * best;
+    // The bottom of the difference's bowl: its slope against its curvature in both directions together, damped so that a direction
+    // without curvature (along an edge) is left alone.
+    float cx = max(cxm + cxp - 2.0 * best, 0.0), cy = max(cym + cyp - 2.0 * best, 0.0), cxy = 0.25 * (cd1 - cd2);
+    float2 slope = 0.5 * float2(cxp - cxm, cyp - cym);
+    float damp = 0.05 * (cx + cy) + 1.0e-9;
+    float det = max((cx + damp) * (cy + damp) - cxy * cxy, damp * damp);
+    float2 e = -float2((cy + damp) * slope.x - cxy * slope.y, (cx + damp) * slope.y - cxy * slope.x) / det;
+    e = clamp(e, -0.75, 0.75);
     float2 flow = (uv - (uvP + e * px)) / px;       // full-resolution pixels moved since last frame
-    // Texture: the patch difference rises clearly either side (flat walls, fog and sky lock onto nothing), and the best match is
-    // clearly better than any other one further away (repeating patterns) and good in itself (no occlusion).
-    float detail = saturate(min(curv.x, curv.y) / max(0.02 * mc * mc, 1.0e-6));
-    float unique = saturate((second - best) / max(curv.x + curv.y, 1.0e-9));
-    float good = saturate(1.0 - best / max(2.0 * (curv.x + curv.y), 1.0e-9));
+    // Texture: the patch difference rises clearly (flat walls, fog and sky lock onto nothing), and the best match is clearly better
+    // than any other one further away (repeating patterns) and good in itself (no occlusion).
+    float curv = 0.5 * (cx + cy + sqrt((cx - cy) * (cx - cy) + 4.0 * cxy * cxy));
+    float detail = saturate(curv / max(CAM_DETAIL * mc * mc, 1.0e-6));
+    float unique = saturate((second - best) / max(curv, 1.0e-9));
+    float good = saturate(1.0 - best / max(4.0 * curv, 1.0e-9));
     float w = detail * unique * good;
-    float z = GetLinearDepth(uv);
-    float iz = (z >= SkyDepthThreshold) ? 0.0 : min(0.01 / max(z, 1.0e-4), 20.0);
-    return float4(flow * px * 2.0, w, iz);
+    float angle = atan2(n.y, n.x) / 3.14159265;                        // -1..1; the opposite direction is the same one
+    angle = floor(frac(angle + 1.0) * 256.0 + 0.5);
+    return float4(flow * px * 2.0, (w > 0.0) ? place + 0.999 * w : 0.0, ((angle > 255.5) ? 0.0 : angle) + 0.999 * across);
+}
+
+// The inverse depth of a place, in units of 100 / depth: 0 for the sky.
+float CamInvDepth(float2 g)
+{
+    float z = GetLinearDepth(g);
+    return (z >= SkyDepthThreshold) ? 0.0 : min(0.01 / max(z, 1.0e-4), 20.0);
 }
 
 // Index of element (i, j), j <= i, of a symmetric 9 x 9 matrix stored as its lower triangle.
@@ -156,8 +232,13 @@ int CamBegin(out float t, out float P, out float4 st, out float tS, out bool fre
 // the point counts less the further it lies from the fit 'th' (Cauchy weights, about 1.5 pixels): moving objects, bad matches.
 void CamAccumulate(float2 g, float4 s, float th[9], bool robust, inout float v[CAM_SUMS])
 {
+    float2 n;
+    float across;
+    g = CamPoint(g, s, n, across);
     if (s.z <= 0.0)
         return;
+    s.z *= across;                                  // this fit takes whole motions only: corners, not edges
+    s.w = CamInvDepth(g);
     float asp = BUFFER_ASPECT_RATIO;
     float x = g.x * 2.0 - 1.0, y = g.y * 2.0 - 1.0, iz = s.w;
     float rx[9] = { -1.0, -asp * asp * x * x, 0.0, x * y, y / asp, -iz, 0.0, x * iz, x };

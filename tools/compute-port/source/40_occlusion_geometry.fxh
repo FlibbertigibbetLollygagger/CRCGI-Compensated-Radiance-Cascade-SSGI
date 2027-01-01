@@ -5,6 +5,15 @@
 bool ContactOn() { return OcclusionOn() && SceneHasDepth(); }   // the occlusion is on and the picture has depth
 bool BroadOn()   { return BroadRangeTexels > 0.0 && BroadStrength > 0.0; }
 
+// How much of a place's occlusion is taken away because it is a light source itself (0..1): a lamp, fire, a sunlit spot bright enough to
+// count as one (Emitter Threshold), 2 to 6 times brighter in light than the screen's average.
+float ContactEmitter(float2 uv)
+{
+    float lum = tex2Dlod(sRad, float4(uv, 0, 0)).a;
+    float ratio = LumToLight(lum) / max(LumToLight(tex2Dlod(sLum, float4(0.5, 0.5, 0, 0)).x), 1.0e-4);
+    return saturate(EmitterFactor(lum) * smoothstep(2.0, 6.0, ratio) * EmitterOcclusionInfluence);
+}
+
 // Full-resolution anchor for both the bitmask and the surround, even on odd-sized targets.
 float2 ContactAnchor(float2 uv)
 {
@@ -100,21 +109,21 @@ uint ContactBitCount(uint v)
     return (((v + (v >> 4u)) & 0x0F0F0F0Fu) * 0x01010101u) >> 24u;
 }
 
-// The sectors a sample covers, seen from P (its front S, its back face Sb), placed on the slice's half-circle around the normal.
-// 0 when it lies below the tangent plane (or within its margin) or further than maxDist2. Writes the front's view distance.
-uint ContactSampleBits(float3 S, float3 Sb, float3 P, float3 n, float3 V, float3 orthoN, float nAng, float planeMargin, float maxDist2,
-                       out float dist)
+// Only what lies above this place's tangent plane can block it: a sample below it marks nothing, and an occluder that reaches below
+// it (the back of a deep surface, as flat ground measures) is cut where it crosses the plane. Close to the tangent plane counts as
+// the surface itself: far depth and its normal are coarse, and samples there would flip above and below the plane between frames.
+// Tested before anything else is read about a sample, so a flat floor or wall costs one depth per step and nothing more.
+bool ContactAbovePlane(float3 dF, float d2, float fN, float planeMargin, float maxDist2)
 {
-    float3 dF = S - P;
+    return fN > 0.0 && fN * fN > planeMargin * planeMargin * d2 && d2 <= maxDist2;
+}
+
+// The sectors a sample covers, seen from P (its front S, its back face Sb), placed on the slice's half-circle around the normal.
+// The front must have passed ContactAbovePlane: dF is it from P, d2 its squared distance, fN its height over the tangent plane.
+uint ContactSampleBits(float3 dF, float d2, float fN, float3 Sb, float3 P, float3 n, float3 V, float3 orthoN, float nAng)
+{
     float3 dB = Sb - P;
-    float d2 = dot(dF, dF);
-    dist = sqrt(d2);
-    // Only what lies above this place's tangent plane can block it: a sample below it marks nothing, and an occluder that reaches below
-    // it (the back of a deep surface, as flat ground measures) is cut where it crosses the plane. Close to the tangent plane counts as
-    // the surface itself: far depth and its normal are coarse, and samples there would flip above and below the plane between frames.
-    float fN = dot(dF, n), bN = dot(dB, n);
-    if (fN <= planeMargin * dist || d2 > maxDist2)
-        return 0u;
+    float bN = dot(dB, n);
     if (bN < 0.0)
         dB = dF + (dB - dF) * (fN / (fN - bN));
     // Signed angles from the view direction within the slice, placed on the half-circle around the normal.
@@ -123,5 +132,3 @@ uint ContactSampleBits(float3 S, float3 Sb, float3 P, float3 n, float3 V, float3
     float2 u = saturate((h - nAng + RC_PI * 0.5) / RC_PI);
     return ContactSectorBits(min(u.x, u.y), max(u.x, u.y));
 }
-
-

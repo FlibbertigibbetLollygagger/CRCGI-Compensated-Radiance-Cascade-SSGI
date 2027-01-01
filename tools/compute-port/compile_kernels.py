@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compiles every kernel of Compute Shader/CRCGI_v4_0.hlsl for every target, over a matrix of preprocessor settings.
+"""Compiles every kernel of Compute Shader/CRCGI_Compute.hlsl for every target, over a matrix of preprocessor settings.
 
     python3 tools/compute-port/compile_kernels.py [--dxc PATH] [--glslang PATH] [--spirv-val PATH] [--fxc PATH] [--jobs N]
                                                   [--configs a,b] [--warnings-ok]
@@ -17,10 +17,16 @@ Targets (each one is skipped with a note when its compiler is not given):
 
 The kernel list of each configuration comes from the manifest (pass Conditions); a pass whose condition depends on a setting (a
 uniform) is compiled in every configuration. Every compiler diagnostic counts: the result line reports errors and warnings separately.
+
+Many configurations leave a kernel's code as it is. With DXC and fxc such a kernel is compiled once and its result counts for all of
+them: the source is preprocessed for each configuration, and two kernels are the same when everything their entry point can reach is.
+The lightest kernel of every configuration is always compiled, so each one still goes through the compiler as a whole file.
+--no-sharing compiles everything.
 """
 import argparse
-import itertools
+import hashlib
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -31,8 +37,8 @@ sys.path.insert(0, HERE)
 from manifest_py import Config, read_manifest, textures_and_passes   # noqa: E402
 
 REPO = os.path.normpath(os.path.join(HERE, '..', '..'))
-HLSL = os.path.join(REPO, 'Compute Shader', 'CRCGI_v4_0.hlsl')
-INI = os.path.join(REPO, 'Compute Shader', 'CRCGI_v4_0.compute.ini')
+HLSL = os.path.join(REPO, 'Compute Shader', 'CRCGI_Compute.hlsl')
+INI = os.path.join(REPO, 'Compute Shader', 'CRCGI_Compute.compute.ini')
 
 CONFIGS = [
     ('default', {}),
@@ -41,8 +47,8 @@ CONFIGS = [
     ('compute_options', {'CRCGI_SHARE_PROBE_DATA': '1', 'CRCGI_TILE_FLOW': '1', 'CRCGI_TILE_ATROUS': '1',
                          'CRCGI_PACK_CASCADES': '1', 'CRCGI_TILE_EDGE_AA': '1', 'CRCGI_FUSE_SKY': '1', 'CRCGI_ROW_GROUPS': '1',
                          'BUFFER_WIDTH': '1920', 'BUFFER_HEIGHT': '1152', 'CRCGI_RESOLUTION_DIVISOR': '2'}),
-    ('shared_tile4_cascades6', {'CRCGI_SHARE_PROBE_DATA': '1', 'CRCGI_PACK_CASCADES': '1',
-                                 'CRCGI_BASE_TILE': '4', 'CRCGI_CASCADES': '6',
+    ('shared_density200_cascades6', {'CRCGI_SHARE_PROBE_DATA': '1', 'CRCGI_PACK_CASCADES': '1',
+                                 'CRCGI_PROBE_DENSITY': '200', 'CRCGI_CASCADES': '6',
                                  'BUFFER_WIDTH': '2560', 'BUFFER_HEIGHT': '1440'}),
     ('basic_settings', {'CRCGI_ADVANCED_SETTINGS': '0'}),
     # The default optimizations switched off (the baseline code paths they replace).
@@ -57,9 +63,12 @@ CONFIGS = [
     ('tier_high_end', {'CRCGI_RESOLUTION_DIVISOR': '2', 'CRCGI_OCCLUSION_DIVISOR': '1', 'CRCGI_SECONDARY_DIVISOR': '1'}),
     ('tier_monster', {'CRCGI_RESOLUTION_DIVISOR': '1', 'CRCGI_OCCLUSION_DIVISOR': '1', 'CRCGI_SECONDARY_DIVISOR': '1'}),
     ('cascades4', {'CRCGI_CASCADES': '4'}),
-    ('cascades6', {'CRCGI_CASCADES': '6'}),
-    ('tile4', {'CRCGI_BASE_TILE': '4'}),
-    ('tile4_cascades6', {'CRCGI_BASE_TILE': '4', 'CRCGI_CASCADES': '6'}),
+    ('cascades5', {'CRCGI_CASCADES': '5'}),
+    ('cascades7', {'CRCGI_CASCADES': '7'}),
+    ('cascades8', {'CRCGI_CASCADES': '8'}),
+    ('cascades8_unpacked_shared_div2', {'CRCGI_CASCADES': '8', 'CRCGI_PACK_CASCADES': '0', 'CRCGI_SHARE_PROBE_DATA': '1', 'CRCGI_RESOLUTION_DIVISOR': '2'}),
+    ('density125', {'CRCGI_PROBE_DENSITY': '125'}),
+    ('density150_cascades5', {'CRCGI_PROBE_DENSITY': '150', 'CRCGI_CASCADES': '5'}),
     ('div1', {'CRCGI_RESOLUTION_DIVISOR': '1'}),
     ('div2', {'CRCGI_RESOLUTION_DIVISOR': '2'}),
     ('div4', {'CRCGI_RESOLUTION_DIVISOR': '4'}),
@@ -129,6 +138,97 @@ def run(cmd):
     return r.returncode, (r.stdout + r.stderr)
 
 
+TOKEN = re.compile(r'[A-Za-z_]\w*|[(){}\[\];]')
+SPACE = re.compile(r'\s+')
+
+
+class SourceParts:
+    """The top-level declarations of a preprocessed source, and which of them an entry point can reach. A declaration is reached when a
+    name it declares is used by a reached one; structs, buffers and typedefs always count."""
+
+    def __init__(self, text):
+        text = re.sub(r'(?m)^\s*#.*$', '', text)
+        self.text, self.uses, self.where, self.always = [], [], {}, []
+        begin = depth = paren = 0
+        declares, uses = set(), set()
+
+        def flush(end):
+            nonlocal begin, declares, uses
+            i = len(self.text)
+            self.text.append(SPACE.sub(' ', text[begin:end]).strip())
+            self.uses.append(uses)
+            for d in declares:
+                self.where.setdefault(d, []).append(i)
+            if declares & {'struct', 'cbuffer', 'typedef'}:
+                self.always.append(i)
+            begin, declares, uses = end, set(), set()
+
+        for m in TOKEN.finditer(text):
+            w = m.group()
+            if w in '([':
+                paren += 1
+            elif w in ')]':
+                paren -= 1
+            elif w == '{':
+                depth += 1
+            elif w == '}':
+                depth -= 1
+                if depth == 0 and not text[m.end():m.end() + 80].lstrip().startswith(';'):
+                    flush(m.end())
+            elif w == ';':
+                if depth == 0 and paren == 0:
+                    flush(m.end())
+            else:
+                uses.add(w)
+                if depth == 0 and paren == 0:
+                    declares.add(w)
+        flush(len(text))
+        # Type names and qualifiers stand in front of most declarations: they name none.
+        self.where = {w: at for w, at in self.where.items()
+                      if not re.fullmatch(r'(static|const|void|groupshared|register|numthreads|inline|precise|SamplerState|RWTexture2D|Texture2D'
+                                          r'|(bool|int|uint|float|min16float)([1-4](x[1-4])?)?)', w)}
+
+    def reached(self, entry):
+        reached = set(self.always) | set(self.where[entry])
+        todo = list(reached)
+        while todo:
+            for w in self.uses[todo.pop()]:
+                for i in self.where.get(w, ()):
+                    if i not in reached:
+                        reached.add(i)
+                        todo.append(i)
+        return '\n'.join([entry] + [self.text[i] for i in sorted(reached)])
+
+
+def dxc_preprocess_to(dxc, path):
+    """DXC's arguments to preprocess into a file: '-P -Fi path' since it has -Fi, '-P path' before."""
+    if dxc not in PREPROCESS_FI:
+        PREPROCESS_FI[dxc] = '-Fi' in run([dxc, '-help'])[1]
+    return ['-P', '-Fi', path] if PREPROCESS_FI[dxc] else ['-P', path]
+
+
+PREPROCESS_FI = {}
+
+
+def preprocess(target, defines, tools, path):
+    """The source as the target's own compiler sees it with these defines (DXC and fxc)."""
+    if target == 'dxbc-cs50':
+        cmd = [tools['fxc'], '/nologo', '/D', 'USE_WAVE_INTRINSICS=0', '/D', 'CRCGI_FXC=1']
+        for kv in defines.items():
+            cmd += ['/D', '%s=%s' % kv]
+        cmd += [HLSL, '/P', path]
+    else:
+        cmd = [tools['dxc'], '-T', 'cs_6_0', '-HV', '2018', '-D', 'USE_WAVE_INTRINSICS=' + target[-1]]
+        for kv in defines.items():
+            cmd += ['-D', '%s=%s' % kv]
+        cmd += [HLSL] + dxc_preprocess_to(tools['dxc'], path)
+    rc, out = run(cmd)
+    if rc or not os.path.exists(path):
+        raise SystemExit('%s: the source does not preprocess:\n%s' % (target, out))
+    with open(path, encoding='utf-8', errors='replace') as f:
+        return SourceParts(f.read())
+
+
 def compile_one(target, kernel, fmts, defines, tools, tmp):
     dl = []
     for k, v in defines.items():
@@ -186,7 +286,7 @@ def compile_one(target, kernel, fmts, defines, tools, tmp):
                     cmd += ['/D', x]
                 cmd += [HLSL, '/Fo', base + '.cs4']
             else:
-                cmd = [tools['dxc'], '-T', 'cs_6_0', '-E', kernel, '-P', base + '.pp', '-D', 'DX10_CS4_COMPAT=1']
+                cmd = [tools['dxc'], '-T', 'cs_6_0', '-E', kernel, '-D', 'DX10_CS4_COMPAT=1'] + dxc_preprocess_to(tools['dxc'], base + '.pp')
                 for x in dl:
                     cmd += ['-D', x]
                 cmd += [HLSL]
@@ -198,7 +298,7 @@ def compile_one(target, kernel, fmts, defines, tools, tmp):
     if target == 'divisor-refusal':
         # Divisors are powers of two: every other value must stop at its #error (DXC's preprocessor is enough to see it).
         for name, value, message in REFUSED_DIVISORS:
-            cmd = [tools['dxc'], '-T', 'cs_6_0', '-E', kernel, '-P', base + '.pp']
+            cmd = [tools['dxc'], '-T', 'cs_6_0', '-E', kernel] + dxc_preprocess_to(tools['dxc'], base + '.pp')
             for x in dl:
                 if not x.startswith(name + '='):
                     cmd += ['-D', x]
@@ -226,6 +326,7 @@ def main():
     ap.add_argument('--configs', default='')
     ap.add_argument('--warnings-ok', action='store_true',
                     help='exit 0 with warnings (fxc reports performance hints for integer division and the like); failures still fail')
+    ap.add_argument('--no-sharing', action='store_true', help='compile a kernel again in every configuration, also where its code is the same')
     a = ap.parse_args()
     tools = {'dxc': a.dxc, 'glslang': a.glslang, 'spirv-val': a.spirv_val, 'fxc': a.fxc}
     targets = []
@@ -271,11 +372,32 @@ def main():
 
     def work(j):
         name, t, k, fmts, defines = j
-        rc, out = compile_one(t, k, fmts, defines, tools, tmp)
-        return j, rc, out
+        return compile_one(t, k, fmts, defines, tools, tmp)
 
     with ThreadPoolExecutor(a.jobs) as ex:
-        for (name, t, k, fmts, defines), rc, out in ex.map(work, jobs):
+        first = {}                                      # (target, code) -> the job that compiles it
+        shared = [None] * len(jobs)
+        if not a.no_sharing:
+            sets = {}
+            for i, (name, t, k, fmts, defines) in enumerate(jobs):
+                if t.startswith('dxil') or t == 'dxbc-cs50':
+                    sets.setdefault((name, t), []).append(i)
+
+            def keys(item):
+                (name, t), members = item
+                parts = preprocess(t, jobs[members[0]][4], tools, os.path.join(tmp, '%s_%s.pp' % (name, t)))
+                code = {i: parts.reached(jobs[i][2]) for i in members}
+                own = min(members, key=lambda i: len(code[i]))      # the lightest kernel: compiled in every configuration
+                return [(i, None if i == own else (t, hashlib.sha256(code[i].encode()).digest())) for i in members]
+            for found in ex.map(keys, sets.items()):
+                for i, key in found:
+                    if key:
+                        shared[i] = first.setdefault(key, i)
+        todo = [i for i in range(len(jobs)) if shared[i] in (None, i)]
+        print('%d of %d compiles needed' % (len(todo), len(jobs)), flush=True)
+        done = dict(zip(todo, ex.map(lambda i: work(jobs[i]), todo)))
+        for i, (name, t, k, fmts, defines) in enumerate(jobs):
+            rc, out = done[i if shared[i] is None else shared[i]]
             results.setdefault(t, [0, 0, 0])
             results[t][0] += 1
             if rc != 0 or 'error' in out.lower():

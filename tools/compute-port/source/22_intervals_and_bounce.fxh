@@ -1,14 +1,14 @@
 //! Intervals and bounce
 // The penumbra criterion wants (angular spacing x end distance) = probe spacing in every cascade. Cascade c has
-//           probe spacing tile_c x RC_DIV px and sqrt(2 pi)/tile_c rad between its directions (tile_c^2 directions over the
+//           probe spacing tile_c x RC_DIV px (at Probe Density 100; closer above it) and sqrt(2 pi)/tile_c rad between its directions (tile_c^2 directions over the
 //           hemisphere), so it may reach tile_c^2 x RC_DIV / sqrt(2 pi) px: 6.4 px for cascade 1 (level 0) at the defaults
-//           (base tile 2, divisor 4), x4 per cascade. The cascades before 'Reach Applies From Cascade' keep that layout; from
+//           (2 x 2 directions, divisor 4), x4 per cascade. The cascades before 'Reach Applies From Cascade' keep that layout; from
 //           that one on (cascade 2 at the default) they are spread geometrically from the end of the last natural one to the
 //           Cascade Reach (the logarithmic split of cascaded shadow maps), so the Reach sets where they sit and how long they
 //           are, and nothing else.
 float PenumbraEnd0()
 {
-    return float(CRCGI_BASE_TILE * CRCGI_BASE_TILE) * RC_DIV / (2.5066283 * RES_SCALE);
+    return float(RC_BASE_TILE * RC_BASE_TILE) * RC_DIV / (2.5066283 * RES_SCALE * RC_DENSITY);
 }
 
 // End distance of a cascade (0 for level -1).
@@ -26,6 +26,19 @@ float CascadeEnd(int level)
     float reach = max(CascadeReach * diag, eb * 2.0);
     float growth = pow(reach / eb, 1.0 / float(max(CRCGI_CASCADES - sL, 1)));
     return eb * pow(growth, float(level - sL + 1));
+}
+
+// The GI without the carries, for anything that lights a surface again (multibounce, relit pickup). The carries shape how the light
+// is shown; fed back into the bounce loop they would compound every frame (gain above 1 between two walls runs away, and a colour
+// gain drives the loop to one pure hue). Divided by the most a merge chain can have applied, so the loop gain stays below 1.
+float3 PhysicalGI(float3 g)
+{
+    int first = max(EnergyCarryStart - 2, 0);
+    float steps = (first < CRCGI_CASCADES - 1) ? 0.5 * log2(max(CascadeEnd(CRCGI_CASCADES - 1) / max(CascadeEnd(first), 1.0e-3), 1.0)) : 0.0;
+    float ke = max(pow(MergeEnergyCarry, steps), 1.0);
+    float kc = max(pow(MergeColorCarry, steps), 1.0);
+    float l = dot(g, LUMA);
+    return max(l + (g - l) / kc, 0.0) / ke;
 }
 
 void CascadeInterval(int level, out float rStart, out float rLen, out float gEff)
@@ -58,7 +71,7 @@ float3 SurfaceChroma(float3 seen, float seenLum, float3 E, float rho)
 // surfaces. E = the GI arriving at the surface.
 float3 BounceAlbedo(float4 radS, float2 uvS, float3 E)
 {
-    return SurfaceChroma(radS.rgb, radS.a, E, MultibounceAlbedo) * MultibounceAlbedo;
+    return SurfaceChroma(radS.rgb, LumToLight(radS.a), E, MultibounceAlbedo) * MultibounceAlbedo;
 }
 
 // Strength of the bounce: Multibounce Strength x GI Intensity (the GI as it is shown), without the share the relit pickup already
@@ -67,8 +80,11 @@ float3 BounceAlbedo(float4 radS, float2 uvS, float3 E)
 // GI Intensity and Multibounce Strength above 1 it would not, so this is the one clamp the physics needs.
 float3 BounceGain(float3 reflected, float3 g)
 {
-    float3 c = reflected * (MultibounceAmount * Intensity * (1.0 - RelitBias));
-    float3 lim = 0.9 * max(g, 0.0);
+    // A relit surface already hands on RelitReflectance of the light reaching it, so the multibounce gets what is left beside that
+    // share: it stays active at full bias, and relit share + bounce stay below the arriving light (the loop still converges).
+    float left = 1.0 - RelitBias * saturate(RelitReflectance);
+    float3 c = reflected * (MultibounceAmount * Intensity * left);
+    float3 lim = 0.9 * left * max(g, 0.0);
     float3 r = (c > 1.0e-6) ? lim / max(c, 1.0e-6) : float3(1.0e6, 1.0e6, 1.0e6);
     return c * saturate(min(r.r, min(r.g, r.b)));
 }
@@ -80,14 +96,14 @@ void MultibounceTap(float2 dir, float2 r, float2 uvH, float2 uvS, float zS, floa
     float2 uvT = uvH + o;
     if (all(uvT > 0.0) && all(uvT < 1.0))
     {
-        float zH = tex2Dlod(sTA, float4(uvT, 0, 0)).a;
+        float zH = tex2Dlod(sHist, float4(uvT, 0, 0)).a;
         float wD = saturate(1.0 - RelDepth(zH, zS) / 0.1);
         float3 nT = OctDecode(tex2Dlod(sGeoN, float4(uvS + o, 0, 0)).xy);
         float wN = PowN(saturate(dot(nT, nS)), ProbeNormalPower);
         float w = wD * lerp(1.0, wN, MultibounceSurfaceMatch);
         if (w > 1.0e-4)
         {
-            sum += Clean(tex2Dlod(sTALin, float4(uvT, 0, lodT)).rgb) * w;
+            sum += Clean(tex2Dlod(sHistLin, float4(uvT, 0, lodT)).rgb) * w;
             ws += w;
         }
     }
@@ -121,7 +137,7 @@ float3 MultibounceLight(float4 radS, float2 uvS, float zS, float3 nS, float trav
     MultibounceTap(float2(0, -1),  r, uvH, uvS, zS, nS, lodT, sum, ws);
     if (ws < 1.0e-3)
         return float3(0, 0, 0);
-    float3 g = sum / ws;
+    float3 g = PhysicalGI(sum / ws);
     return BounceGain(BounceAlbedo(radS, uvS, g) * g, g) * conf * saturate(ws * 0.5);
 }
 
@@ -134,7 +150,7 @@ float3 MultibounceLightMap(float4 radS, float2 uvS, float travelRef, int level)
     float4 m = tex2Dlod(sMB, float4(uvS, 0, lod));
     if (m.a < 1.0e-3)
         return float3(0, 0, 0);
-    float3 g = m.rgb / m.a;
+    float3 g = PhysicalGI(m.rgb / m.a);
     return BounceGain(BounceAlbedo(radS, uvS, g) * g, g) * saturate(m.a);
 }
 #endif

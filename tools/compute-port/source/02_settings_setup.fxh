@@ -10,7 +10,7 @@ uniform float FieldOfView <
     ui_label = "Vertical Field of View";
     ui_tooltip = "The game's VERTICAL field of view in degrees (convert it if the game only shows a horizontal one). Positions, normals "
                  "and the paths rays take are rebuilt from depth with it.\n"
-                 "Check it in Debug View > Normals: a flat wall must be one even colour. Speckled or striped normals mean the value is "
+                 "Check it in Shader View > Normals: a flat wall must be one even colour. Speckled or striped normals mean the value is "
                  "wrong.";
 > = 60.0;
 
@@ -19,12 +19,12 @@ uniform int AutoFOV <
     ui_type = "combo";
     ui_items = "Off (use the slider)\0Estimate from camera turns\0";
     ui_label = "Automatic Field of View";
-    ui_tooltip = "Measures the field of view from how the picture moves while the camera turns: a turn moves the\n"
+    ui_tooltip = "Measures the field of view from how the picture moves while the camera turns: a turn moves the "
                  "screen's edges further than its middle, by an amount that depends only on the field of view.\n"
                  "It starts from Vertical Field of View and follows zooms and FOV changes while the camera turns.\n"
-                 "While the camera stands still or only moves sideways, and after a camera cut, it keeps the last\n"
+                 "While the camera stands still or only moves sideways, and after a camera cut, it keeps the last "
                  "value it measured. Moving the Vertical Field of View slider starts it again from the slider.\n"
-                 "See Debug View > Field of View Estimate.";
+                 "See Shader View > Field of View Estimate.";
 > = 1;
 
 uniform float AutoFOVResponse <
@@ -40,7 +40,7 @@ uniform float AutoFOVStrictness <
     ui_category = "Setup"; ui_category_closed = false;
     ui_type = "slider"; ui_min = 0.0; ui_max = 1.0; ui_step = 0.01;
     ui_label = "Automatic FOV Strictness";
-    ui_tooltip = "Which measurements are used at all: one whose own uncertainty is larger than 50 % of the value\n"
+    ui_tooltip = "Which measurements are used at all: one whose own uncertainty is larger than 50 % of the value "
                  "(at 0) down to 5 % (at 1) is ignored.\n"
                  "Raise it if the estimate jumps while things move on screen; lower it if it never moves.";
 > = 0.4;
@@ -51,7 +51,7 @@ uniform float SkyDepthThreshold <
     ui_label = "Sky Rejection Depth";
     ui_tooltip = "Linear depth (0 = camera, 1 = far plane) where the sky starts. Pixels at or beyond it get no GI, give no bounce, and "
                  "rays pass through them.\n"
-                 "Check it in Debug View > Linear Depth: the sky must be clearly separate from the terrain. Too low: far terrain is "
+                 "Check it in Shader View > Linear Depth: the sky must be clearly separate from the terrain. Too low: far terrain is "
                  "treated as sky and gets no GI. Too high (or the game's depth never reaches 1): the sky edge gets lit.\n"
                  "Games spread depth very differently. With a long draw distance (racing, flight) the horizon can sit at 0.99 or more, "
                  "so set this just above it (Ctrl+click the slider to type a value such as 0.9995).";
@@ -66,7 +66,7 @@ uniform float Intensity <
                  "itself (it ignores this slider and uses Debug Gain), so you can "
                  "judge the light before you add it.\n"
                  "Every other slider shapes the light, this one scales the result: set it last.";
-> = 1.2;
+> = 1.0;
 
 uniform float FogDimsLighting <
     ui_category = "Setup"; ui_category_closed = false;
@@ -74,6 +74,13 @@ uniform float FogDimsLighting <
     ui_label = "Layer attenuation";
     ui_tooltip = "Compute only. Controls how much estimated layer opacity reduces lighting in imported translucent capture profiles. Ordinary exclusions preserve changed pixels directly.";
 > = 1.0;
+
+uniform bool FogVeilFallback <
+    ui_category = "Setup"; ui_category_closed = false;
+    ui_label = "Estimate fog without a profile";
+    ui_tooltip = "Compute only. Where no fog capture profile is loaded, takes places with much depth variation and little contrast for "
+                 "fog or haze and dims their lighting by Layer attenuation. Untick if clear, plain surfaces in the distance lose light.";
+> = true;
 
 uniform float DarkSurfacesBlock <
     ui_category = "Setup"; ui_category_closed = false;
@@ -83,15 +90,7 @@ uniform float DarkSurfacesBlock <
                  "object (armour, rock faces, shadowed bark) are blocked by it instead of picking up the bright light behind it. Dark "
                  "objects then darken their surroundings. 0 = off, higher = stronger.\n"
                  "What counts as dark is set by Surface Bounce Threshold. The thicker band is still limited by Max Hit Thickness.";
-> = 0.1;
-
-uniform float GITemperature <
-    ui_category = "Setup"; ui_category_closed = false;
-    ui_type = "slider"; ui_min = -1.0; ui_max = 1.0;
-    ui_label = "Color Balance (Cool / Warm)";
-    ui_tooltip = "Shifts the added light warm (above 0) or cool (below 0). 0 = off; +1 / -1 move red and blue by 15 % in opposite "
-                 "directions. Only the GI and the sky light change, never the game's own image.";
-> = 0.0;
+> = 0.3;
 
 uniform float DarkAreaBoost <
     ui_category = "Setup"; ui_category_closed = false;
@@ -118,16 +117,15 @@ uniform float GIHeadroomRolloff <
     ui_label = "Highlight Rolloff (added light only)";
     ui_tooltip = "Eases the added GI toward white instead of letting it clip in bright areas (the game's own image is never changed). 0 "
                  "= plain add, 1 = full easing. In HDR the ceiling is HDR Peak Brightness.\n"
-                 "Raise it if bright walls clip when GI Intensity is high. Too high flattens bright areas. Rolloff Minimum Headroom sets "
-                 "the least room it assumes.";
-> = 0.17;
+                 "It limits a plain sum, so it only acts while Added Light Response (HDR & Color Range) is below 1, and fades out toward it. "
+                 "Rolloff Minimum Headroom sets the least room it assumes.";
+> = 0.5;
 
 uniform float HeadroomFloor <
     ui_category = "Setup"; ui_category_closed = false;
     ui_type = "slider"; ui_min = 0.001; ui_max = 0.2;
     ui_label = "Rolloff Minimum Headroom";
     ui_tooltip = "The least room Highlight Rolloff assumes above a pixel, so pixels that are already bright still receive a little GI. "
-                 "Raise it if highlights look flat, lower it to protect them more.\n"
-                 "Does nothing while Highlight Rolloff is 0.";
-> = 0.03;
+                 "Raise it if highlights look flat, lower it to protect them more. Added Light Response uses it too.";
+> = 0.16;
 

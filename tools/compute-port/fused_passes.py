@@ -25,7 +25,7 @@ GEO_LOAD = """#if CRCGI_TILE_GEOFULL
     for (uint i = gi; i < GEO_TILE * GEO_TILE; i += 64)
     {
         int2 pixel = geoOrigin + int2(i % GEO_TILE, i / GEO_TILE);
-        GeoTile[i] = GetStabilizedLinearDepth((float2(pixel) + 0.5) * CRCGI_PIXEL_SIZE);
+        GeoTile[i] = GetLinearDepth((float2(pixel) + 0.5) * CRCGI_PIXEL_SIZE);
     }
     {
         int2 geoAt = GeoSource(int2(id.xy)) - geoOrigin;
@@ -97,9 +97,9 @@ void CS_Cascade0(uint3 id : SV_DispatchThreadID, uint3 gtid : SV_GroupThreadID, 
     // Match the precision of the atlas that the standalone average reads.
     Probe0Color[gi] = f16tof32(f32tof16(c));
     GroupMemoryBarrierWithGroupSync();
-    if (inside && all(gtid.xy % CRCGI_BASE_TILE == 0))
+    if (inside && all(gtid.xy % RC_BASE_TILE == 0))
     {
-        uint2 probe = id.xy / CRCGI_BASE_TILE;
+        uint2 probe = id.xy / RC_BASE_TILE;
         float4 avgA, avgB;
         PS_ProbeAvg0(pos, (float2(probe) + 0.5) / P0_SIZE, avgA, avgB);
         CRCGI_Out1[probe] = avgA;
@@ -112,10 +112,10 @@ void CS_Cascade0(uint3 id : SV_DispatchThreadID, uint3 gtid : SV_GroupThreadID, 
 
 def tile_geometry(text):
     def change(body):
-        body = replace_once(body, '    float z = GetStabilizedLinearDepth(uv);', '''#if CRCGI_TILE_GEOFULL
+        body = replace_once(body, '    float z = GetLinearDepth(uv);', '''#if CRCGI_TILE_GEOFULL
     float z = GeoTileDepth(int2(0, 0));
 #else
-    float z = GetStabilizedLinearDepth(uv);
+    float z = GetLinearDepth(uv);
 #endif''')
         body = replace_once(body, '    ReconNormalTaps(uv, z, 1, 1.0, dz);', '''#if CRCGI_TILE_GEOFULL
     [unroll]
@@ -130,13 +130,13 @@ def tile_geometry(text):
     ReconNormalTaps(uv, z, 1, 1.0, dz);
 #endif
     // Reuse depth taps for the one-pixel thin test.''')
-        body = replace_once(body, '            float da = GetStabilizedLinearDepth(uv + o) - z;\n            float db = GetStabilizedLinearDepth(uv - o) - z;', '''#if CRCGI_TILE_GEOFULL
+        body = replace_once(body, '            float da = GetLinearDepth(uv + o) - z;\n            float db = GetLinearDepth(uv - o) - z;', '''#if CRCGI_TILE_GEOFULL
             int2 offset = q == 0 ? int2(2, 0) : int2(0, 2);
             float da = GeoTileDepth(offset) - z;
             float db = GeoTileDepth(-offset) - z;
 #else
-            float da = GetStabilizedLinearDepth(uv + o) - z;
-            float db = GetStabilizedLinearDepth(uv - o) - z;
+            float da = GetLinearDepth(uv + o) - z;
+            float db = GetLinearDepth(uv - o) - z;
 #endif''')
         body = replace_once(body, '        n = ReconNormalFromTaps(uv, z, tan(SilhouetteAngle * (RC_PI / 180.0)), 1, 1.0, dz, edge);', '''#if CRCGI_TILE_GEOFULL
         float center = rcp(z);
@@ -165,14 +165,10 @@ def tile_geometry(text):
 
 def fuse_probe_average(text):
     text = replace_once(text, 'void PS_ProbeAvg0(', PROBE_SHARED + 'void PS_ProbeAvg0(')
-    return edit_function(text, 'PS_ProbeAvg0', lambda body: replace_once(body, '''        float4 v = FetchC0(tcell);
-        pr += v.rgb;
-        pv += v.a;''', '''#if CRCGI_FUSE_PROBE0
+    return edit_function(text, 'PS_ProbeAvg0', lambda body: replace_once(body, '''        float4 v = FetchC0(tcell);''', '''#if CRCGI_FUSE_PROBE0
         uint2 local = uint2(tcell) % 8u;
         uint lane = local.y * 8u + local.x;
         float4 v = Probe0Color[lane];
 #else
         float4 v = FetchC0(tcell);
-#endif
-        pr += v.rgb;
-        pv += v.a;'''))
+#endif'''))

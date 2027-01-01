@@ -1,4 +1,13 @@
 //! Ray march
+// The facing weight of a hit (facingDot = n . -D). A matte surface has the same radiance from every angle it is seen at, and a
+// grazing one is already hit by fewer rays (it fills less of the hemisphere), so the physical weight is a front/back test: full for
+// the front, nothing for the back. Facing Check Slope sets how sharp the step is (the band only absorbs normal noise), Facing Check
+// Bias the weight of a surface seen exactly edge-on.
+float FacingWeightOf(float facingDot)
+{
+    return saturate(facingDot * (10.0 * FacingCheckSlope) + FacingCheckBias);
+}
+
 struct RayShared
 {
     float2 th;                  // TanHalf()
@@ -14,7 +23,59 @@ struct RayShared
     int    lodp;
     float  jitAmt;              // TraceSub's jitter amount for this probe
     float2 r2T;                 // TraceSub's whole-pattern shift (1 to 3 rays), when the jitter is on
+    float4 pose;                // the world-space canvas: camera orientation, and position from the cube map's anchor
+    float3 camAt;
 };
+
+// The first remembered surface along a ray from o (seen from the cube map's anchor) in the world direction w: its place in the cube map, and
+// what CubeZ holds there. The map is seen from the anchor, not from o, so the direction is corrected by where the ray meets the
+// remembered distance.
+float2 CubeHit(float3 o, float3 w, out float4 z)
+{
+    float b = dot(o, w), oo = dot(o, o);
+    float2 u = CubeUV(w);
+    z = tex2Dlod(sCubeZ, float4(u, 0, 0));
+    [unroll]
+    for (int i = 0; i < 3; i++)
+    {
+        if (z.x > 0.0 && z.x < CUBE_SKY * 0.5)
+        {
+            float t = -b + sqrt(max(b * b - oo + z.x * z.x, 0.0));     // where the ray is z.x away from the anchor
+            u = CubeUV(o + w * max(t, 0.0));
+            z = tex2Dlod(sCubeZ, float4(u, 0, 0));
+        }
+    }
+    return u;
+}
+
+// A ray that found nothing in any cascade, looked up in the world-space canvas (CubeHit).
+// Returns 0 = open sky (hitW = 1), 2 = blocked by the share hitW, 3 = blocked with the light of what it hit.
+int CanvasEscape(float2 uvP, float dP, float3 D, RayShared L, out float3 hitRad, out float hitW)
+{
+    hitRad = float3(0, 0, 0);
+    hitW = 1.0;
+    float3 o = QuatRotate(L.pose, ViewPosT(uvP, dP, L.th)) + L.camAt;
+    float3 w = QuatRotate(L.pose, D);
+    float4 z;
+    float4 u = float4(CubeHit(o, w, z), 0, 0);
+    if (z.x >= CUBE_SKY * 0.5)
+        return 0;
+    if (z.x <= 0.0)
+    {
+        hitW = SkyEnclosure * (1.0 - CamPoseAt(2).y);                  // never seen: as open as what is known of the upward half
+        return (hitW > 0.0) ? 2 : 0;
+    }
+    float4 c = tex2Dlod(sCube, u);
+    float3 nR = OctDecode(z.yz);
+    float facing = lerp(1.0, FacingWeightOf(dot(nR, -w)), FacingCheckIntensity);
+    // Near surfaces (walls, ceilings) enclose in full. One many times farther than the receiver is from the camera (terrain) encloses
+    // only as far as it faces the ray; the rest of the ray goes on to the sky.
+    float far = smoothstep(3.0, 12.0, z.x / max(dP, 1.0e-4));
+    float encl = SkyEnclosure * lerp(1.0, saturate(dot(nR, -w)), far);
+    hitW = encl;
+    hitRad = c.rgb * (facing * CanvasTrustCurve(CanvasStrength * c.a) * HitFalloff(1.0, dP) * encl);
+    return 3;
+}
 
 int MarchRay(float2 uvP, float dP, float3 nP, float3 D, int level, float jit, RayShared L, out float3 hitRad, out float hitW)
 {
@@ -73,7 +134,10 @@ int MarchRay(float2 uvP, float dP, float3 nP, float3 D, int level, float jit, Ra
     // hit at the same relative position counts the same in every cascade; manual: scale-invariant with the scale slider.
     float reachInv = L.reachInv;            // travel -> fraction of the full reach
     float softness = L.softness;
-    float sepFar = L.sepFar;                // far hits come from other depths: relax the separation limit
+    // Far hits come from other depths: relax the separation limit. By view angle too: head on the limit is tighter (0.75), on a
+    // grazing floor or wall, whose own depth runs away across the screen, up to 3x, so it does not reject itself.
+    float nv = abs(dot(nP, normalize(ViewPosT(uvP, 1.0, th))));
+    float sepFar = L.sepFar * (0.75 / max(nv, 0.25));
 
     // Coarse cascades (3 and up) test against the depth range of the step's whole footprint, from the min/max pyramid.
     int lodp = L.lodp;
@@ -100,6 +164,39 @@ int MarchRay(float2 uvP, float dP, float3 nP, float3 D, int level, float jit, Ra
 #if CRCGI_CANVAS_MARGIN > 0
             // Off-Screen Canvas: march on through the remembered border as through the screen (no normals there, so no
             // facing check; thickness from the object thickness and the ray's own depth change only).
+            [branch]
+            if (OffscreenCanvas == 3)
+            {
+                // World-space: the remembered surface in the direction of the ray's point, seen from the cube map's anchor.
+                float2 drQ = RayDrift(travelPx, D, zO, a, pixA, driftLim);
+                if (drQ.y <= 0.0)
+                    break;
+                float stepDzQ = abs(drQ.x - prevDrift);
+                prevDrift = drQ.x;
+                float zRayQ = zO + drQ.x;
+                float3 v = QuatRotate(L.pose, ViewPosT(uvS, zRayQ, th)) + L.camAt;
+                float4 uQ = float4(CubeUV(v), 0, 0);
+                float4 qz = tex2Dlod(sCubeZ, uQ);
+                if (qz.x <= 0.0 || qz.x >= CUBE_SKY * 0.5)
+                    continue;                       // nothing known there, or sky: the ray passes
+                float dQ = zRayQ * qz.x * rsqrt(max(dot(v, v), 1.0e-20));   // the remembered surface's depth along the ray's view line
+                float thickQ = min(max(ObjectThickness, 0.5 * HitThicknessCap) * dQ + stepDzQ, HitThicknessCap * dQ);
+                float2 mem = UnpackOcclusion(qz.w) * (ovW * saturate(1.0 - (dQ - zRayQ) / (4.0 * thickQ)));
+                darkC = max(darkC, mem.x);
+                enclC = max(enclC, mem.y);
+                if (zRayQ > dQ - HitFrontTolerance * thickQ && zRayQ < dQ + thickQ)
+                {
+                    float facingQ = lerp(1.0, FacingWeightOf(dot(OctDecode(qz.yz), -QuatRotate(L.pose, D))), FacingCheckIntensity);
+                    float4 cq = tex2Dlod(sCube, uQ);
+                    if (facingQ > 0.01 && dot(cq.rgb, float3(1, 1, 1)) > 1e-5)
+                    {
+                        hitW = CanvasTrustCurve(CanvasStrength * cq.a) * ovW;
+                        hitRad = cq.rgb * (HitFalloff(travelRef * reachInv, dP) * facingQ * hitW);
+                        return 3;
+                    }
+                }
+                continue;
+            }
             float2 uvC = ScreenToCanvas(uvS);
             if (OffscreenCanvas != 0 && all(uvC >= 0.0) && all(uvC < 1.0))
             {
@@ -125,7 +222,7 @@ int MarchRay(float2 uvP, float dP, float3 nP, float3 D, int level, float jit, Ra
                 enclC = max(enclC, cz.z * nearC);
                 if (zRayC > dC - HitFrontTolerance * thickC && zRayC < dC + thickC)
                 {
-                    float relSepC = (dC - dP) / (dP + DepthEps(dP));
+                    float relSepC = (dC - dP) / (dP + 0.5 * DepthEps(dP));
                     float sepLimitC = DepthSeparationLimit * sepFar * ((relSepC < 0.0) ? lerp(1.0, 0.4, ForegroundBleedBlock) : 1.0);
                     float sepWC = 1.0 - smoothstep(sepLimitC * (1.0 - softness), sepLimitC, abs(relSepC));
                     float4 cv = tex2Dlod(sCanvas, float4(uvC, 0, 0));   // light, trust
@@ -153,7 +250,7 @@ int MarchRay(float2 uvP, float dP, float3 nP, float3 D, int level, float jit, Ra
                 bool outside = false;
                 float3 c = float3(0, 0, 0);
 #if CRCGI_CANVAS_MARGIN > 0
-                if (OffscreenCanvas != 0)
+                if (OffscreenCanvas != 0 && OffscreenCanvas != 3)
                 {
                     float2 uvR = clamp(uvS, -hp, 1.0 + hp);                 // the first canvas texel outside the screen
                     float4 uR = float4(ScreenToCanvas(uvR), 0, 0);
@@ -185,11 +282,11 @@ int MarchRay(float2 uvP, float dP, float3 nP, float3 D, int level, float jit, Ra
                 }
                 if (dB < SkyDepthThreshold)
                 {
-                    float relSep = (dB - dP) / (dP + DepthEps(dP));
+                    float relSep = (dB - dP) / (dP + 0.5 * DepthEps(dP));
                     float sepLimit = DepthSeparationLimit * sepFar * ((relSep < 0.0) ? lerp(1.0, 0.4, ForegroundBleedBlock) : 1.0);
                     float sepW = 1.0 - smoothstep(sepLimit * (1.0 - softness), sepLimit, abs(relSep));
                     float facingDot = dot(OctDecode(gB.xy), -D);              // the border's normal stands in for the texel next to it
-                    float facingWeight = lerp(1.0, saturate(facingDot * FacingCheckSlope + FacingCheckBias), FacingCheckIntensity);
+                    float facingWeight = lerp(1.0, FacingWeightOf(facingDot), FacingCheckIntensity);
                     float falloff = HitFalloff(travelRef * reachInv, dP);
                     hitW = ScreenEdgeExtend * trustB * ovW;
                     hitRad = c * facingWeight * falloff * sepW * hitW;
@@ -224,6 +321,23 @@ int MarchRay(float2 uvP, float dP, float3 nP, float3 D, int level, float jit, Ra
         float zRay = zO + drift;
         float delta = zRay - dS;   // > 0: ray is behind the surface
 
+        // Flat emitters (a glowing decal, the face of a wall lamp) have no depth for a ray to run into: a ray of the two nearest
+        // cascades that passes close in front of one (within 0.35 of the way it has come across the screen) is lit by it.
+        float gap = dS - zRay;
+        if (level < 2 && EmitterBrightnessInfluence > 0.0 && gap > 0.0 && gap < 0.35 * dS * travelPx * pixA)
+        {
+            float4 radE = tex2Dlod(sRad, float4(uvS, 0, lod));
+            float e = EmitterFactor(radE.a) * EmitterContrast(radE.a, tex2Dlod(sLum, float4(0.5, 0.5, 0, 0)).x);
+            float relE = (dS - dP) / (dP + 0.5 * DepthEps(dP));
+            float limE = DepthSeparationLimit * sepFar * ((relE < 0.0) ? lerp(1.0, 0.4, ForegroundBleedBlock) : 1.0);
+            if (e > 0.5 && abs(relE) < limE && GBView() != 8)
+            {
+                hitW = ovW * e;
+                hitRad = radE.rgb * HitFalloff(travelRef * reachInv, dP) * hitW;
+                return 1;
+            }
+        }
+
         // Exact early-out: a ray in front of the surface by more than the widest band that surface could ever have can
         // neither hit it (hit band starts at dS - front tolerance x thickness) nor be blocked by it (needs delta > 0).
         // Skips the normal decode, the thickness maths and the radiance fetch for every step of a ray that is still in open space.
@@ -251,7 +365,7 @@ int MarchRay(float2 uvP, float dP, float3 nP, float3 D, int level, float jit, Ra
         {
             radS = tex2Dlod(sRad, float4(uvS, 0, lod));
             haveRad = true;
-            darkMul += 2.0 * DarkSurfacesBlock * (1.0 - smoothstep(0.0, 3.0 * SurfaceBounceThreshold + 0.02, radS.a));
+            darkMul += 2.0 * DarkSurfacesBlock * (1.0 - smoothstep(0.0, 3.0 * ExposedBounceThreshold(tex2Dlod(sLum, float4(0.5, 0.5, 0, 0)).x) + 0.005, radS.a));
         }
         thick *= darkMul;
 
@@ -274,7 +388,7 @@ int MarchRay(float2 uvP, float dP, float3 nP, float3 D, int level, float jit, Ra
         if (zRay > hitLo && zRay < hitHi)
         {
             // Depth separation between emitter and receiver (relative, signed: < 0 = emitter in front).
-            float relSep = (dS - dP) / (dP + DepthEps(dP));
+            float relSep = (dS - dP) / (dP + 0.5 * DepthEps(dP));
             float sepLimit = DepthSeparationLimit * sepFar * ((relSep < 0.0) ? lerp(1.0, 0.4, ForegroundBleedBlock) : 1.0);
             float sepW = 1.0 - smoothstep(sepLimit * (1.0 - softness), sepLimit, abs(relSep));
 
@@ -283,7 +397,11 @@ int MarchRay(float2 uvP, float dP, float3 nP, float3 D, int level, float jit, Ra
                 // A thin object (a grass blade, a strand of hair) has no reliable normal: it is rebuilt from a depth that
                 // changes within the object itself, so it flips with the camera. Its facing check fades out with its thickness.
                 float reliab = saturate(gS.w / max(ObjectThickness * dS, 1.0e-4));
-                float facingWeight = lerp(1.0, saturate(dot(nS, -D) * FacingCheckSlope + FacingCheckBias), FacingCheckIntensity * reliab);
+                float facingDot = dot(nS, -D);
+                float facingWeight = lerp(1.0, FacingWeightOf(facingDot), FacingCheckIntensity * reliab);
+                // Leaves, grass and cloth seen from behind let about a quarter of their light through (the thin-feature mark).
+                if (facingDot < 0.0)
+                    facingWeight = max(facingWeight, 0.25 * saturate(tex2Dlod(sThin, float4(uvS, 0, 0)).r));
 
                 if (!haveRad)
                     radS = tex2Dlod(sRad, float4(uvS, 0, lod));

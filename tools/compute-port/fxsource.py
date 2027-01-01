@@ -167,7 +167,7 @@ def parse_uniforms(text):
 def function_spans(text):
     """Top-level function definitions: name -> list of (start incl. leading comment block, end after closing brace)."""
     spans = {}
-    for m in re.finditer(r'^(?:float[234]?|int[234]?|uint|bool|void|ProbeInfo)\s+(\w+)\s*\(', text, re.M):
+    for m in re.finditer(r'^(?:(?:rc_)?float[234]?|int[234]?|uint|bool|void|ProbeInfo)\s+(\w+)\s*\(', text, re.M):
         name = m.group(1)
         paren = text.index('(', m.start())
         close = match_brace(text, paren, '(', ')')

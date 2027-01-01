@@ -3,7 +3,7 @@
 // Basic helpers
 // ----------------------------------------------------------------------------
 
-// GetLinearDepth is defined in 15_resources.fxh (next to GetStabilizedLinearDepth).
+// GetLinearDepth is defined in 15_resources.fxh.
 
 // NaN / Inf guard, checked on the bits so no compiler can fold it away.
 bool IsBad(float3 v) { return any((asuint(v) & 0x7F800000u) == 0x7F800000u); }
@@ -32,6 +32,9 @@ float RelDepth(float a, float b)
     return abs(a - b) / (m + 0.02 * DepthTolScale(m));
 }
 
+float3 SRGBToLinear(float3 c) { return (c <= 0.04045) ? c / 12.92 : pow(abs((c + 0.055) / 1.055), 2.4); }
+float3 LinearToSRGB(float3 c) { return (c <= 0.0031308) ? c * 12.92 : 1.055 * pow(abs(c), 1.0 / 2.4) - 0.055; }
+
 float3 BoostSaturation(float3 color, float boost)
 {
     float lum = dot(color, LUMA);
@@ -43,6 +46,41 @@ float3 ClampLuminance(float3 color, float maxLum)
     float lum = dot(color, LUMA);
     return (lum > maxLum && lum > 0.0001) ? color * (maxLum / lum) : color;
 }
+
+// Raises (gain above 1) or lowers the saturation S = (max - min) / max of a colour to 1 - (1 - S)^gain, hue and luminance unchanged.
+float3 SaturationGain(float3 c, float gain)
+{
+    c = max(c, 0.0);
+    float mx = max(c.r, max(c.g, c.b));
+    float sat = saturate((mx - min(c.r, min(c.g, c.b))) / max(mx, 1.0e-7));
+    if (gain == 1.0 || sat <= 1.0e-4 || mx <= 1.0e-7)
+        return c;
+    float3 s = mx - (mx - c) * ((1.0 - pow(max(1.0 - sat, 0.0), gain)) / sat);
+    return s * (dot(c, LUMA) / max(dot(s, LUMA), 1.0e-7));
+}
+
+// Soft limit on the light one surface hands on: unchanged up to 'knee', logarithmic above it (value and slope are continuous). A hard
+// limit makes a lamp, a sunlit wall and a grey one equally bright and the bounce loses its direction; the log keeps their order.
+float3 SoftKnee(float3 color, float knee)
+{
+    float lum = dot(color, LUMA);
+    return (lum > knee) ? color * (knee * (1.0 + log(lum / knee)) / lum) : color;
+}
+
+// How much a surface of display luminance lum counts as a light source (0..1).
+float EmitterFactor(float lum)
+{
+    float range = max(EmitterThreshold / EmitterSensitivity, 0.01);
+    return smoothstep(EmitterThreshold, EmitterThreshold + range * 0.5, lum);
+}
+
+// A light source stands out from the scene: its strongest channel is far above the average luminance. A lit diffuse surface is only
+// a little above it, however bright in absolute terms. 0..1; avgLum is last frame's average display luminance.
+float EmitterContrast(float peak, float avgLum) { return smoothstep(1.8, 3.2, peak / max(avgLum, 0.05)); }
+
+// Surface Bounce Threshold is meant for a daylit picture (average 0.35). In a darker one every surface is darker by the same factor,
+// so the threshold follows the average: a night wall hands on the same share of its light as it would by day.
+float ExposedBounceThreshold(float avgLum) { return SurfaceBounceThreshold * clamp(avgLum / 0.35, 0.1, 1.0); }
 
 float3 RGBtoHSV(float3 c)
 {
@@ -74,9 +112,9 @@ float3 ApplyColorFilters(float3 color)
 
     if (abs(GITemperature) > 0.001)
     {
-        float3 warm = color * float3(1.0 + TemperatureStrength, 1.0, 1.0 - TemperatureStrength);
-        float3 cool = color * float3(1.0 - TemperatureStrength, 1.0, 1.0 + TemperatureStrength);
-        color = lerp(color, GITemperature > 0.0 ? warm : cool, abs(GITemperature));
+        // White balance (von Kries: one gain per channel), scaled so a grey keeps its luminance.
+        float3 wb = float3(1.0 + TemperatureStrength * GITemperature, 1.0, 1.0 - TemperatureStrength * GITemperature);
+        color *= wb / dot(wb, LUMA);
     }
     return color;
 }
@@ -86,7 +124,7 @@ float3 ApplyBounceCurve(float3 c)
     float l = dot(c, LUMA);
     if (abs(BounceContrast - 1.0) < 0.001 || l <= 1e-5)
         return c;
-    float s = pow(l / BouncePivot, BounceContrast - 1.0);
+    float s = pow(l / max(SRGBToLinear(BouncePivot.xxx).x, 1.0e-5), BounceContrast - 1.0);
     return c * clamp(s, 0.0, BounceMaxGain);
 }
 
@@ -113,8 +151,6 @@ float HitFalloff(float t, float receiverDepth)
     return f * lerp(1.0, saturate(1.0 - receiverDepth), ProximityCameraDistanceInfluence);
 }
 
-float3 SRGBToLinear(float3 c) { return (c <= 0.04045) ? c / 12.92 : pow(abs((c + 0.055) / 1.055), 2.4); }
-float3 LinearToSRGB(float3 c) { return (c <= 0.0031308) ? c * 12.92 : 1.055 * pow(abs(c), 1.0 / 2.4) - 0.055; }
 
 // This frame's screen statistics (PS_LumStats, run before the passes that call this): loads the automatic depth tolerance for the
 // calling pass and returns false on a flat picture (a loading screen, a map, a menu: no depth anywhere on screen), where the GI and
@@ -128,3 +164,25 @@ bool SceneHasDepth()
 
 // A GI pass that runs after the screen statistics: the GI is on and the picture has depth.
 bool GIPassOn() { return GIOn() && SceneHasDepth(); }
+
+#ifdef CRCGI_COMPUTE_KERNEL
+// Without a fog capture profile (mask flag 512): far-ish places where depth varies a lot while brightness barely does are taken
+// for a fog or haze veil. 0..1. Off in dark pictures, where everything has little contrast.
+float EstimateFogVeil(float2 uv, float z)
+{
+    if (!FogVeilFallback || (CRCGI_UIMaskFlags & 512u) != 0u || FogDimsLighting <= 0.0 || z <= 0.12 || z >= SkyDepthThreshold)
+        return 0.0;
+    float2 range = tex2Dlod(sPyr2, float4(uv, 0, 0)).xy;               // min, max depth around
+    float spread = (range.y - range.x) / max(range.y, 1.0e-4);
+    float mean = tex2Dlod(sLuma, float4(uv, 0, 2)).r;
+    float contrast = abs(tex2Dlod(sLuma, float4(uv, 0, 0)).r - mean) / (mean + 0.05);   // luma (the Y of YCoCg)
+    float lit = smoothstep(0.08, 0.2, tex2Dlod(sLum, float4(0.5, 0.5, 0, 0)).x);
+    return smoothstep(0.15, 0.5, spread) * (1.0 - smoothstep(0.03, 0.12, contrast)) * lit;
+}
+float FogCoverage(float2 uv)
+{
+    if ((CRCGI_UIMaskFlags & 512u) != 0u)
+        return CRCGI_UIMaskTex.SampleLevel(CRCGI_SS_POINT, uv, 0).g;   // imported translucent capture: about the fog's opacity
+    return EstimateFogVeil(uv, GetLinearDepth(uv));
+}
+#endif

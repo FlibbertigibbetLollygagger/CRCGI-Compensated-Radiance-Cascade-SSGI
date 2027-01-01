@@ -46,6 +46,13 @@ float3 WorkToOut(float3 w)
 // The picture the effect works on.
 float3 BackBufferWork(float2 uv) { return InToWork(tex2Dlod(ReShade::BackBuffer, float4(uv, 0, 0)).rgb); }
 
+// The light transport (pickup, rays, bounce, history, the added light) runs in linear light: light adds up in energy, not in the
+// encoded values of the image. The work signal's sRGB encoding is taken off where light is picked up and put back in the composite.
+float3 WorkToLight(float3 w) { return SRGBToLinear(max(w, 0.0)); }
+float3 LightToWork(float3 l) { return LinearToSRGB(max(l, 0.0)); }
+float  LumToLight(float w)   { return SRGBToLinear(max(w, 0.0).xxx).x; }
+float  LumToWork(float l)    { return LinearToSRGB(max(l, 0.0).xxx).x; }
+
 // The brightest the composite may reach in the work signal (1 in SDR, the peak in HDR).
 float WorkPeak() { return SignalIsHDR() ? LinearToSRGB(float3(HDRPeakNits / HDRPaperWhite, 0, 0)).x : 1.0; }
 

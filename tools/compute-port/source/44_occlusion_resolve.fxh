@@ -8,7 +8,7 @@ float2 ContactSample(float2 u, float z)
     float2 h = u * CT_SIZE - 0.5;
     int2 i0 = int2(floor(h));
     float2 f = h - float2(i0);
-    float2 sum = float2(0, 0);
+    rc_float2 sum = rc_float2(0, 0);
     float ws = 0.0;
     [unroll]
     for (int k = 0; k < 4; k++)
@@ -18,10 +18,10 @@ float2 ContactSample(float2 u, float z)
         float2 bw = lerp(1.0 - f, f, float2(k % 2, k / 2));
         float dz = abs(t.g - z) / max(z, 1.0e-5);
         float w = bw.x * bw.y * (1.0 - smoothstep(0.01, 0.04, dz));
-        sum += t.rb * w;
+        sum += rc_float2(t.rb) * rc_float(w);
         ws += w;
     }
-    return ws > 1.0e-5 ? sum / ws : float2(1, 1);
+    return ws > 1.0e-5 ? float2(sum) / ws : float2(1, 1);
 #else
     return tex2Dlod(sContactT2, float4(u, 0, 0)).rb;
 #endif
@@ -34,7 +34,7 @@ float2 ContactSample(float2 u, float z)
 // places more enclosed than their surroundings change: contactF = (T_c / T_ref) ^ (2 x Occlusion Amount).
 // The albedo response compares the pixel's brightness with the surface's local mean (the cascade-resolution box average, upsampled
 // with the GI's own weights).
-float3 ContactResolve(float2 uv, float z, float3 raw, float3 gi, float lumW, out float contactF)
+float3 ContactResolve(float2 uv, float z, float3 raw, float3 gi, float lumW, float thin, out float contactF)
 {
     contactF = 1.0;
     if (OcclusionAmount == 0.0 && AlbedoResponse <= 0.0)
@@ -42,7 +42,6 @@ float3 ContactResolve(float2 uv, float z, float3 raw, float3 gi, float lumW, out
     float occlusionFade = GetOcclusionDistanceFade(z);
     if (OcclusionAmount != 0.0 && occlusionFade > 0.001)
     {
-        float4 gf = GeoFullAtZ(uv, z);                   // this pixel's thin mark
         float2 cs = ContactSample(uv, z);                // filtered visibility, and the surround built by the Occlusion filter
         float Tc = cs.x;
         float TcW = cs.y;
@@ -51,26 +50,75 @@ float3 ContactResolve(float2 uv, float z, float3 raw, float3 gi, float lumW, out
         float contrast = 2.0 * OcclusionAmount;
         if (contrast > 1.0 && ratio < 1.0)
             contrast = 1.0 + (contrast - 1.0) * smoothstep(0.0, 0.2, 1.0 - ratio);
-        contactF = lerp(1.0, clamp(pow(max(ratio, 0.05), contrast), 0.0, 3.0), occlusionFade * (1.0 - gf.w));
+        contactF = lerp(1.0, clamp(pow(max(ratio, 0.05), contrast), 0.0, 3.0), occlusionFade * (1.0 - saturate(thin * ContactThinRejection)));
     }
 
     float3 albedoF = float3(1, 1, 1);
     if (AlbedoResponse > 0.0)
     {
-        float lumC = dot(raw, LUMA);
-        float lr = clamp(lumC / max(lumW, 0.02), 0.2, 2.5);
-        float3 chroma = clamp(raw / max(lumC, 1.0e-3), 0.0, 3.0);
-        float3 resp = lr * lerp(float3(1, 1, 1), chroma, 0.5);
-        albedoF = lerp(float3(1, 1, 1), resp, AlbedoResponse);
+        // Reflectance relative to the surface around the pixel. The ratio c / m of the pixel to its surroundings holds the reflectance
+        // detail, but also every shadow edge and highlight; 2 c / (c + m) follows it with half the slope around the mean and never
+        // passes 2, so the added light can only carry the detail the picture has, not sharpen it, and leaves no halo where the
+        // average reaches across an edge. The hue: the colour the surface shows, no channel reflecting more than arrives.
+        float3 seen = WorkToLight(raw);
+        float c = dot(seen, LUMA), m = LumToLight(lumW);
+        float detail = 2.0 * (c + 1.0e-4) / (c + m + 2.0e-4);
+        // A lone shadow edge is contrast along one screen axis; surface texture has it along both. Where only one axis changes, the
+        // ratio is the lighting's, not the surface's, and is eased back to 1. Sampled only where the ratio is far from 1.
+        if (abs(detail - 1.0) > 0.15)
+        {
+            float2 r = 6.0 * float2(BUFFER_RCP_WIDTH, BUFFER_RCP_HEIGHT);
+            float lc = dot(raw, LUMA);
+            float4 l = float4(dot(BackBufferWork(uv - float2(r.x, 0.0)), LUMA), dot(BackBufferWork(uv + float2(r.x, 0.0)), LUMA),
+                              dot(BackBufferWork(uv - float2(0.0, r.y)), LUMA), dot(BackBufferWork(uv + float2(0.0, r.y)), LUMA));
+            float4 d = abs(l - lc) / (l + lc + 0.04);
+            float2 axis = float2(max(d.x, d.y), max(d.z, d.w));
+            float lone = smoothstep(0.1, 0.3, max(axis.x, axis.y)) * (1.0 - smoothstep(0.03, 0.12, min(axis.x, axis.y)));
+            detail = lerp(detail, 1.0, lone);
+        }
+        float3 chroma = seen / max(c, 1.0e-5);
+        chroma /= max(1.0, max(chroma.r, max(chroma.g, chroma.b)));
+        float3 surface = (c > 1.0e-5) ? detail * chroma : detail.xxx;
+        if (DiffuseModel == 1)
+        {
+            // Burley: the light is filtered by the surface, not laid over it. A power of the reflectance (no white floor mixed in),
+            // and a soft shoulder above 1 on the strongest channel that scales all three together, so hue and texture survive.
+            albedoF = pow(max(surface, 1.0e-6), AlbedoResponse);
+            float top = max(albedoF.r, max(albedoF.g, albedoF.b));
+            if (top > 1.0)
+                albedoF *= (1.0 + 0.25 * (1.0 - exp(-(top - 1.0) / 0.25))) / top;
+        }
+        else
+            albedoF = lerp(float3(1, 1, 1), min(surface, 1.0), AlbedoResponse);   // Lambert: as before
     }
     return gi * contactF * albedoF;
 }
 
-// Debug: Normals / Canvas View (everything except Off-Screen Light Only, which runs the whole pipeline).
+// Debug: Shader View, the cascades' normals and the canvas (everything except Off-Screen Light Only, which runs the whole pipeline).
 float3 DebugNormalColor(float3 n) { return n * 0.5 + 0.5; }
 
 float4 GBufferDebug(float2 uv, float depth)
 {
+    if (GBView() == 7 && OffscreenCanvas == 3)
+    {
+        // The cube map from inside it: the camera stands in the middle, looks where the game's camera looks and sees nearly all the way
+        // round (a stereographic view, 110 degrees up and down, 137 to the sides). The screen is outlined in yellow in the middle,
+        // the edges of the cube, which stay with the world, in grey. A surface shows where it is from here, not from the anchor.
+        float2 p = (uv * 2.0 - 1.0) * float2(BUFFER_ASPECT_RATIO, 1.0) * tan(110.0 * RC_PI / 360.0);
+        float3 v = float3(2.0 * p, 1.0 - dot(p, p)) / (1.0 + dot(p, p));
+        float4 at = CamPoseAt(1);
+        float3 w = QuatRotate(CamPoseAt(0), v);
+        float4 cz;
+        float2 u = CubeHit((at.w > 0.5) ? float3(0, 0, 0) : at.xyz, w, cz);
+        float3 c = (cz.r <= 0.0) ? float3(0.0, 0.0, 0.12) : ((cz.r >= CUBE_SKY * 0.5) ? float3(0.35, 0.45, 0.6)
+                 : LightToWork(tex2Dlod(sCube, float4(u, 0, 0)).rgb * DebugGain));
+        float3 aw = abs(w);
+        float most = max(aw.x, max(aw.y, aw.z)), mid = max(min(aw.x, aw.y), min(max(aw.x, aw.y), aw.z));
+        c = lerp(c, float3(0.5, 0.5, 0.5), 0.6 * smoothstep(0.985, 0.995, mid / most));
+        float2 e = abs(v.xy) / (max(v.z, 1.0e-6) * TanHalf());
+        float edge = max(e.x, e.y);
+        return float4((v.z > 0.0 && edge < 1.0 && edge > 0.98) ? float3(1, 0.85, 0) : c, 1.0);
+    }
     if (GBView() == 7)
     {
 #if CRCGI_CANVAS_MARGIN > 0
@@ -87,6 +135,6 @@ float4 GBufferDebug(float2 uv, float depth)
     }
     if (depth >= SkyDepthThreshold)
         return float4(0, 0, 0, 1.0);
-    return float4(DebugNormalColor(GeoFullAt(uv).xyz), 1.0);
+    return float4(DebugNormalColor(OctDecode(tex2Dlod(sGeoN, float4(uv, 0, 0)).xy)), 1.0);
 }
 

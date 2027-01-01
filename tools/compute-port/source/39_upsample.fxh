@@ -7,7 +7,7 @@
 
 // Also returns, with the same weights, the local surface brightness (lumW, the cascade-resolution box average of the image, for
 // Surface Albedo Response; Den.a carries it, so one fetch serves both).
-float3 UpsampleGI(float2 uv, float z, out float lumW)
+float3 UpsampleGI(float2 uv, float z, float3 N, out float lumW)
 {
     lumW = 0.5;
     if (!GIOn())
@@ -43,13 +43,13 @@ float3 UpsampleGI(float2 uv, float z, out float lumW)
         }
     }
 
-    // The receiver normal is the full-resolution normal of this very pixel (GeoFull: a robust 3 x 3 fit, or the game's), not the
-    // normal of the nearest low-res texel, so the plane test follows the real surface at edges.
-    float3 N = GeoFullAtZ(uv, z).xyz;
+    // The receiver normal N is the full-resolution normal of this very pixel (GeoFull: a robust 3 x 3 fit), not the normal of the
+    // nearest low-res texel, so the plane test follows the real surface at edges.
     float2 th = TanHalf();
     float3 P = ViewPosT(uv, z, th);
+    rc_float3 Nrc = rc_float3(N);
     float foot = max(TexelSize(z), 1e-6);
-    rc_float4 acc = rc_float4(0, 0, 0, 0);
+    float4 acc = float4(0, 0, 0, 0);
     float4 nearest = float4(0, 0, 0, 0);
     float ws = 0.0;
     [unroll]
@@ -66,14 +66,14 @@ float3 UpsampleGI(float2 uv, float z, out float lumW)
             depthTerm = exp(-RelDepth(gt[k].z, z) * 24.0 * UpsampleDepthSharpness);
         if (gt[k].z >= SkyDepthThreshold)
             depthTerm = 0.0;
-        float w = bw.x * bw.y * depthTerm * PowN(saturate(dot(N, OctDecode(gt[k].xy)) * 0.75 + 0.25), UpsampleNormalPower);
+        float w = bw.x * bw.y * depthTerm * float(PowNRc(saturate(dot(Nrc, rc_float3(OctDecode(gt[k].xy))) * rc_float(0.75) + rc_float(0.25)), UpsampleNormalPower));   // 32 bits: next to an edge every weight is tiny
         float4 v = tex2Dlod(sDen, float4(tuv[k], 0, 0));
-        acc += rc_float4(v * w);
+        acc += v * w;
         ws += w;
         if (k == best)
             nearest = v;
     }
-    float4 res = (ws > 1e-4) ? float4(acc) / ws : nearest;
+    float4 res = (ws > 1e-4) ? acc / ws : nearest;
     lumW = res.a;
     return res.rgb;
 }

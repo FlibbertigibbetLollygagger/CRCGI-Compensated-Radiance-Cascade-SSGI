@@ -11,7 +11,7 @@ uniform float SilhouetteAngle <
     ui_tooltip = "A depth step between neighbouring pixels that is steeper than a surface this close to edge-on counts as a silhouette, "
                  "not a slope. Higher = more steps count as silhouettes. Used by the normals rebuilt from depth (cascades, the full-resolution "
                  "geometry of the upsample and the Occlusion).";
-> = 7.0;
+> = 5.0;
 
 uniform bool SmoothNormals <
     ui_category = "Geometry Reconstruction"; ui_category_closed = true;
@@ -36,7 +36,7 @@ uniform float NormalSmoothEdgeStop <
     ui_label = "Normal Smoothing Edge Stop";
     ui_tooltip = "Leaves neighbours that are off this pixel's surface plane out of the normal average. 0 = every neighbour counts (a "
                  "twig blends with the wall behind it), 1 = full edge stop. Does nothing with Smoothed Normals off.";
-> = 0.17;
+> = 0.2;
 
 // ============================================================================
 // SECTION: GI Upsample

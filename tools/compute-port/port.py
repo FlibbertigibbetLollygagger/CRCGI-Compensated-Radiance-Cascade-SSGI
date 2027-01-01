@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Builds CRCGI v4.0 from its source.
+"""Builds CRCGI v5.0 from its source.
 
     python3 tools/compute-port/port.py            (from the repository root)
 
@@ -8,10 +8,10 @@ Reads:
                                              pixel shader)
 
 Writes:
-    Pixel Shaders/CRCGI_v4_0_PixelShader.fx  the whole effect as pixel shaders, with its menu levels (runs without the add-on)
-    Compute Shader/CRCGI_v4_0.hlsl           every pass except the composite and the edge AA, as compute kernels
-    Compute Shader/CRCGI_v4_0.compute.ini    the manifest the add-on runs them from
-    Compute Shader/CRCGI_v4_0.fx             the thin effect: settings, composite and edge AA
+    Pixel Shaders/CRCGI_Pixel.fx  the whole effect as pixel shaders, with its menu levels (runs without the add-on)
+    Compute Shader/CRCGI_Compute.hlsl           every pass except the composite and the edge AA, as compute kernels
+    Compute Shader/CRCGI_Compute.compute.ini    the manifest the add-on runs them from
+    Compute Shader/CRCGI_Compute.fx             the thin effect: settings, composite and edge AA
 
 The source is where the rendering is changed. The port from it is mechanical: a kernel runs a pass's own code once per texel of its
 render target(s), at the same texel centre, and stores what the pass returned. The changes on the way:
@@ -42,16 +42,18 @@ from filter_tiling import filter_kernel_prologue, tile_atrous, tile_flow   # noq
 from probe_sharing import insert_probe_sharing, shared_cascade_kernel   # noqa: E402
 from cascade_storage import dimensions as cascade_dimensions, pack_lookups   # noqa: E402
 from edge_tiles import EDGE_TILE_CONDITION, EDGE_TILE_TEXTURE, edges_kernel, tile_edge_blend   # noqa: E402
+from pixel_camera import split_camera_fit   # noqa: E402
+from pixel_coordinates import derive_coordinates
 from fused_passes import (CASCADE_ZERO_KERNEL, GEO_LOAD, PYRAMID_CONDITION, PYRAMID_KERNEL,   # noqa: E402
                           fuse_probe_average, tile_geometry)
 from settings import format_ui   # noqa: E402
 
 
 REPO = os.path.normpath(os.path.join(HERE, '..', '..'))
-PREFIX = 'CRCGIV40_'
-TECHNIQUE = 'CRCGI_v4_0'
-FX_NAME = 'CRCGI_v4_0.fx'
-PIXEL_FX_NAME = 'CRCGI_v4_0_PixelShader.fx'
+PREFIX = 'CRCGIV50_'
+TECHNIQUE = 'CRCGI'
+FX_NAME = 'CRCGI_Compute.fx'
+PIXEL_FX_NAME = 'CRCGI_Pixel.fx'
 FIRST_TEXTURE_REGISTER = 3                              # t0 back buffer, t1 depth, t2 UI mask
 MAX_OUTPUTS = 7
 
@@ -67,14 +69,19 @@ DERIVED = [
     ('RC_HALF_H', 'BUFFER_HEIGHT / CRCGI_RESOLUTION_DIVISOR'),
     ('CT_DIV', 'CRCGI_OCCLUSION_DIVISOR > 0 ? CRCGI_OCCLUSION_DIVISOR : CRCGI_RESOLUTION_DIVISOR'),
     ('CT_W', 'BUFFER_WIDTH / CT_DIV'),
+    ('CT_TILES_W', '(RC_HALF_W + 7) / 8'),
+    ('CT_TILES_H', '(RC_HALF_H + 7) / 8'),
     ('CT_H', 'BUFFER_HEIGHT / CT_DIV'),
     ('GEO_W', 'BUFFER_WIDTH >= 2 ? BUFFER_WIDTH / 2 : 1'),
     ('GEO_H', 'BUFFER_HEIGHT >= 2 ? BUFFER_HEIGHT / 2 : 1'),
     ('SEC_W', 'CRCGI_SECONDARY_DIVISOR > 0 ? RC_HALF_W / CRCGI_SECONDARY_DIVISOR : 1'),
     ('SEC_H', 'CRCGI_SECONDARY_DIVISOR > 0 ? RC_HALF_H / CRCGI_SECONDARY_DIVISOR : 1'),
-    ('RC_PAD', 'CRCGI_CASCADES >= 6 ? CRCGI_BASE_TILE * 32 : (CRCGI_CASCADES == 5 ? CRCGI_BASE_TILE * 16 : CRCGI_BASE_TILE * 8)'),
-    ('RC_TEX_W', '((RC_HALF_W + RC_PAD - 1) / RC_PAD) * RC_PAD'),
-    ('RC_TEX_H', '((RC_HALF_H + RC_PAD - 1) / RC_PAD) * RC_PAD'),
+    ('RC_GRID_AXIS', 'CRCGI_PROBE_DENSITY == 200 ? 1414 : (CRCGI_PROBE_DENSITY == 150 ? 1225 : (CRCGI_PROBE_DENSITY == 125 ? 1118 : 1000))'),
+    ('RC_GRID_W', '(RC_HALF_W * RC_GRID_AXIS) / 1000'),
+    ('RC_GRID_H', '(RC_HALF_H * RC_GRID_AXIS) / 1000'),
+    ('RC_PAD', 'CRCGI_CASCADES >= 8 ? 256 : (CRCGI_CASCADES == 7 ? 128 : (CRCGI_CASCADES == 6 ? 64 : (CRCGI_CASCADES == 5 ? 32 : 16)))'),
+    ('RC_TEX_W', '((RC_GRID_W + RC_PAD - 1) / RC_PAD) * RC_PAD'),
+    ('RC_TEX_H', '((RC_GRID_H + RC_PAD - 1) / RC_PAD) * RC_PAD'),
     *cascade_dimensions(),
     ('RC_P0_W', 'RC_PROBES_W0'),
     ('RC_P0_H', 'RC_PROBES_H0'),
@@ -82,6 +89,9 @@ DERIVED = [
     ('CANVAS_PAD_H', 'CRCGI_CANVAS_MARGIN > 0 ? (RC_HALF_H * CRCGI_CANVAS_MARGIN) / 100 : 0'),
     ('CANVAS_W', 'RC_HALF_W + 2 * CANVAS_PAD_W'),
     ('CANVAS_H', 'RC_HALF_H + 2 * CANVAS_PAD_H'),
+    ('CUBE_FACE', 'CRCGI_CANVAS_MARGIN > 0 ? (RC_HALF_H < 384 ? RC_HALF_H : 384) : 1'),
+    ('CUBE_W', '3 * CUBE_FACE'),
+    ('CUBE_H', '2 * CUBE_FACE'),
     ('SKYMAP_W', '64'),
     ('SKYMAP_H', '32'),
 ]
@@ -95,17 +105,18 @@ RESHADE_DEPTH = [
 ]
 
 # Textures whose previous-frame copy is a swap instead of a copy pass: current -> previous.
-HISTORY = {PREFIX + 'Canvas': PREFIX + 'CanvasPrev', PREFIX + 'CanvasZ': PREFIX + 'CanvasZPrev', PREFIX + 'SkyMap': PREFIX + 'SkyMapPrev',
+HISTORY = {PREFIX + 'Canvas': PREFIX + 'CanvasPrev', PREFIX + 'CanvasZ': PREFIX + 'CanvasZPrev', PREFIX + 'Cube': PREFIX + 'CubePrev',
+           PREFIX + 'CubeZ': PREFIX + 'CubeZPrev', PREFIX + 'CamPose': PREFIX + 'CamPosePrev', PREFIX + 'SkyMap': PREFIX + 'SkyMapPrev',
            PREFIX + 'ContactTemporal': PREFIX + 'ContactHist', PREFIX + 'CamState': PREFIX + 'CamStatePrev',
            PREFIX + 'TA': PREFIX + 'Hist', PREFIX + 'Mom': PREFIX + 'MomPrev', PREFIX + 'GeoN': PREFIX + 'GeoPrev',
            PREFIX + 'Luma': PREFIX + 'LumaPrev', PREFIX + 'Age': PREFIX + 'AgePrev'}
-HISTORY.update({PREFIX + f'C{level}': PREFIX + f'HC{level}' for level in range(1, 6)})
-DROPPED_PASSES = {'CopyCanvas', 'CopySkyMap', 'KeepGeo', 'KeepLuma', 'KeepCam', 'KeepTA', 'KeepMom', 'KeepAge', 'KeepOcclusion',
-                  'KeepHC1', 'KeepHC2', 'KeepHC3', 'KeepHC4', 'KeepHC5'}   # the copies HISTORY replaces (pixel build only)
+HISTORY.update({PREFIX + f'C{level}': PREFIX + f'HC{level}' for level in range(1, 8)})
+DROPPED_PASSES = {'CopyCanvas', 'KeepCube', 'KeepPose', 'CopySkyMap', 'KeepGeo', 'KeepLuma', 'KeepCam', 'KeepTA', 'KeepMom', 'KeepAge', 'KeepOcclusion',
+                  'KeepHC1', 'KeepHC2', 'KeepHC3', 'KeepHC4', 'KeepHC5', 'KeepHC6', 'KeepHC7'}   # the copies HISTORY replaces (pixel build only)
 FX_ONLY_PASSES = {'EdgeAABlend', 'Composite'}
 
 # Passes that can run 16 x 4 thread groups (CRCGI_ROW_GROUPS): no group-shared memory, one texel per thread.
-ROW_GROUP_PASSES = {'Resolve', 'Contact', 'ContactTemporal', 'ContactBH', 'ContactBV'}
+ROW_GROUP_PASSES = {'Resolve', 'Debug', 'Contact', 'ContactTemporal', 'ContactBH', 'ContactBV'}
 
 # Outputs of the add-on that the effect reads (semantic -> texture).
 DEN_OUT = PREFIX + 'DenOut'
@@ -113,7 +124,7 @@ STATUS = PREFIX + 'Status'
 
 # Module fuses as manifest expressions (the same tests as GIOn(), OcclusionOn() ... in the source): a pass that only an inactive module
 # needs is not dispatched at all. A debug view keeps everything running.
-DEBUG_ACTIVE = '(DebugView != 0 || GBufferDebugView != 0 || CascadeDebugLevel > 0 || CascadeDebugMode == 2)'
+DEBUG_ACTIVE = '(DebugView != 0 || OcclusionDebugView != 0 || ShaderDebugView != 0 || CascadeDebugLevel > 0 || CascadeDebugMode == 2)'
 GI_ON = '(Intensity != 0 || %s)' % DEBUG_ACTIVE
 OCCLUSION_ON = '(OcclusionAmount != 0)'
 GEOMETRY_ON = '(%s || %s)' % (GI_ON, OCCLUSION_ON)
@@ -424,7 +435,7 @@ def compute_source(src, model):
     t = re.sub(r'^(\s*)sampler2D\s+(\w+)\s*\{[^}]*\}\s*;', smp_line, t, flags=re.M)
     pt = re.search(r'#define CRCGI_DEFINE_PROBE_TABLE\(L, TW, TH\) \\\n.*?\n(?=CRCGI_DEFINE_PROBE_TABLE\(0)', t, re.S)
     pt_samplers = ''.join('#define sPT%d%s_T %sPT%d%s\n#define sPT%d%s_S CRCGI_SS_POINT\n' % (L, k, PREFIX, L, k, L, k)
-                          for L in range(6) for k in 'GWHR')
+                          for L in range(8) for k in 'GWHR')
     t = t[:pt.start()] + (
         '#define CRCGI_DEFINE_PROBE_TABLE(L, TW, TH) \\\n'
         + ''.join('    Texture2D<float4> %sPT##L##%s : register(TREG_%sPT##L##%s);%s\n' % (PREFIX, k, PREFIX, k, ' \\' if k != 'R' else '')
@@ -445,7 +456,7 @@ def compute_source(src, model):
     composite = function_spans(t)['PS_Composite'][0]
     composite_text = t[composite[0]:composite[1]]
     t = remove_function(t, 'PS_Composite')
-    for n in ('PS_CopyCanvas', 'PS_CopySkyMap'):
+    for n in ('PS_CopyCanvas', 'PS_CopySkyMap', 'PS_KeepCube', 'PS_KeepPose'):
         t = remove_function(t, n)
     t = t[:t.index('#define CRCGI_PT_PASS(L)')].rstrip() + '\n'
     t = re.sub(r'\n// -{76}\n// Technique:.*?\n// -{76}\n*$', '\n', t, flags=re.S)
@@ -468,9 +479,8 @@ def compute_source(src, model):
                   'float3 BackBufferWork(float2 uv) { return InToWork(tex2Dlod(ReShade_BackBuffer, float4(uv, 0, 0)).rgb); }\n',
                   '// The picture the effect works on. Excluded UI emits no light while the add-on\'s "Block Excluded UI from Emitting Light" is on.\n'
                   'bool UIMasked(float2 uv) { return (CRCGI_UIMaskFlags & 1u) != 0u && CRCGI_UIMaskTex.SampleLevel(CRCGI_SS_POINT, uv, 0).r > 0.5; }\n'
-                  'float3 BackBufferWork(float2 uv) { return UIMasked(uv) ? float3(0, 0, 0) : InToWork(tex2Dlod(ReShade_BackBuffer, float4(uv, 0, 0)).rgb); }\n'
-                  '// Translucent captures from imported profiles: t0 is then the picture before the fog, and this is about the fog\'s opacity (0 = none).\n'
-                  'float FogCoverage(float2 uv) { return (CRCGI_UIMaskFlags & 512u) != 0u ? CRCGI_UIMaskTex.SampleLevel(CRCGI_SS_POINT, uv, 0).g : 0.0; }\n', 1)
+                  'float3 BackBufferWork(float2 uv) { return UIMasked(uv) ? float3(0, 0, 0) : InToWork(tex2Dlod(ReShade_BackBuffer, float4(uv, 0, 0)).rgb); }\n',
+                  1)
     for old, new in (('if (GetLinearDepth(GRID[i]) >= SkyDepthThreshold)', 'if (GetLinearDepth(GRID[i]) >= SkyDepthThreshold && !UIMasked(GRID[i]))'),
                      ('            if (GetLinearDepth(u) >= SkyDepthThreshold)\n            {\n                sum += BackBufferWork(u);',
                       '            if (GetLinearDepth(u) >= SkyDepthThreshold && !UIMasked(u))\n            {\n                sum += BackBufferWork(u);')):
@@ -486,8 +496,8 @@ def compute_source(src, model):
 def resolve_and_debug(composite):
     body = composite[composite.index('{') + 1:composite.rindex('}')]
     head = body[:body.index('    float3 gi = float3(0, 0, 0);')]
-    gi = body[body.index('    float3 gi = float3(0, 0, 0);'):body.index('    if (DebugView == 10)')]
-    late = body[body.index('    if (DebugView == 10)'):body.index('    if (centerDepth >= SkyDepthThreshold)   // sky: no GI')]
+    gi = body[body.index('    float3 gi = float3(0, 0, 0);'):body.index('    if (DbgView() == 10)')]
+    late = body[body.index('    if (DbgView() == 10)'):body.index('    if (centerDepth >= SkyDepthThreshold)   // sky: no GI')]
     if 'KeepDrawnLater' in body or 'finalImg' in body:
         fail('composite still has the finished-frame path')
     resolve = (
@@ -567,7 +577,7 @@ void CS_LumStats(uint3 gtid : SV_GroupThreadID, uint gi : SV_GroupIndex)
         }
     }
     float l = (cnt > 0.5) ? exp(sum / cnt) - 0.002 : 0.1;
-    CRCGI_Out0[uint2(0, 0)] = float4(max(l, 0.002), max(zMax - zMin, 0.0), SceneMedianDepth(below, below4, nz), DepthPolarity(zTop, zBottom, nZero));
+    CRCGI_Out0[uint2(0, 0)] = float4(max(l, 0.002), (zMax - zMin > 1.0e-4) ? 1.0 : 0.0, SceneMedianDepth(below, below4, nz), DepthPolarity(zTop, zBottom, nZero));
 }
 '''
 
@@ -581,46 +591,41 @@ void CS_CamMotion(uint3 gtid : SV_GroupThreadID, uint gi : SV_GroupIndex)
 {
     float2 g = (float2(gtid.xy) + 0.5) / float2(16.0, 9.0);
     float4 s = tex2Dlod(sCamSamples, float4(g, 0, 0));
-    // Texel 5, the frame's sub-pixel shifts (CamJitterResidual for the colour, CamDepthJitterResidual for the depth): every thread its
-    // point, then a weighted mean and the outlier-resistant one around it, each summed by one thread from group-shared memory
-    // (144 values; cheaper than a tree).
+    // Texel 5, the frame's sub-pixel shift of the colour (CamJitterResidual): every thread its point, then a weighted mean and the
+    // outlier-resistant one around it, each summed by one thread from group-shared memory (144 values; cheaper than a tree).
     float3 jr = CamJitterResidual(g, s);
-    float3 jd = CamDepthJitterResidual(g);
     CRCGI_CamJit[gi] = float3(jr.xy * jr.z, jr.z);
-    CRCGI_CamJitZ[gi] = float3(jd.xy * jd.z, jd.z);
     GroupMemoryBarrierWithGroupSync();
     if (gi == 0)
     {
-        float3 m = float3(0, 0, 0), n = float3(0, 0, 0);
+        float3 m = float3(0, 0, 0);
         for (uint k = 0; k < 144; k++)
-        {
             m += CRCGI_CamJit[k];
-            n += CRCGI_CamJitZ[k];
-        }
         CRCGI_CamJitMean = m.xy / max(m.z, 1.0e-6);
-        CRCGI_CamJitZMean = n.xy / max(n.z, 1.0e-6);
     }
     GroupMemoryBarrierWithGroupSync();
     float jw = CamJitterRobustWeight(jr, CRCGI_CamJitMean);
-    float jwd = CamJitterRobustWeight(jd, CRCGI_CamJitZMean);
     CRCGI_CamJit[gi] = float3(jr.xy * jw, jw);
-    CRCGI_CamJitZ[gi] = float3(jd.xy * jwd, jwd);
     GroupMemoryBarrierWithGroupSync();
     if (gi == 5)
     {
-        float3 m = float3(0, 0, 0), n = float3(0, 0, 0);
+        float3 m = float3(0, 0, 0);
         for (uint k = 0; k < 144; k++)
-        {
             m += CRCGI_CamJit[k];
-            n += CRCGI_CamJitZ[k];
-        }
-        CRCGI_Out0[uint2(5, 0)] = CamJitterExport(m, n);
+        CRCGI_Out0[uint2(5, 0)] = CamJitterExport(m);
     }
     float speed;
     float2 camFlow;
     bool cut = CanvasCameraCut(speed, camFlow);     // the same in every thread (27 reads of small textures)
+    CRCGI_CamSpeed[gi] = CamSpeedPoint(g, s);
+    GroupMemoryBarrierWithGroupSync();
     if (gi == 4)
-        CRCGI_Out0[uint2(4, 0)] = float4(cut ? 1.0 : 0.0, speed, camFlow);   // texel 4: the camera this frame
+    {
+        float4 sum = float4(0, 0, 0, 0);
+        for (uint k = 0; k < 144; k++)
+            sum += CRCGI_CamSpeed[k];
+        CRCGI_Out0[uint2(4, 0)] = CamSpeedExport(sum, cut, speed, camFlow);   // texel 4: the camera this frame
+    }
     float t, P, tS;
     float4 st;
     bool fresh;
@@ -652,52 +657,87 @@ void CS_CamMotion(uint3 gtid : SV_GroupThreadID, uint gi : SV_GroupIndex)
 }
 '''
 
+CAMPOSE_KERNEL = r'''
+// World-space canvas: the camera's turn and movement (PS_CamPose) as one 16 x 9 thread group, one thread per grid point. Each round
+// every thread writes its point's 28 numbers, 28 threads add one of them up over the 144 points, and every thread solves the same
+// 6 x 6 system.
+groupshared float CRCGI_TurnShared[144 * CAM_TURN_SUMS];
+groupshared float CRCGI_TurnSum[CAM_TURN_SUMS];
+
+[numthreads(16, 9, 1)]
+void CS_CamPose(uint3 gtid : SV_GroupThreadID, uint gi : SV_GroupIndex)
+{
+    float2 g = (float2(gtid.xy) + 0.5) / float2(16.0, 9.0);
+    float p[6] = { 0.0, 0.0, 0.0, 0.0, 0.0, 0.0 };
+    float sums[CAM_TURN_SUMS];
+    float n = 0.0;
+    [loop]
+    for (int it = 0; it < CAM_TURN_ROUNDS; it++)
+    {
+        CamTurnPoint(g, p, it, sums);
+        [unroll]
+        for (uint i0 = 0; i0 < CAM_TURN_SUMS; i0++)
+            CRCGI_TurnShared[gi * CAM_TURN_SUMS + i0] = sums[i0];
+        GroupMemoryBarrierWithGroupSync();
+        if (gi < CAM_TURN_SUMS)
+        {
+            float sum = 0.0;
+            for (uint k = 0; k < 144; k++)
+                sum += CRCGI_TurnShared[k * CAM_TURN_SUMS + gi];
+            CRCGI_TurnSum[gi] = sum;
+        }
+        GroupMemoryBarrierWithGroupSync();
+        [unroll]
+        for (uint i1 = 0; i1 < CAM_TURN_SUMS; i1++)
+            sums[i1] = CRCGI_TurnSum[i1];
+        n = sums[27];
+        CamTurnSolve(sums, p);
+        GroupMemoryBarrierWithGroupSync();
+    }
+    if (gi < 2)
+        CRCGI_Out0[uint2(gi, 0)] = CamPoseMove(int(gi), p, n);
+    if (gi == 2)
+        CRCGI_Out0[uint2(2, 0)] = CamPoseMemory();
+}
+'''
+
 GROUP_SUM = r'''
-// The 58 sums of CS_CamMotion added over its 144 threads; every thread gets the totals. Halving trees over the whole set at once
-// (144 -> 72 -> 36 -> 18 -> 9 -> all), so a handful of barriers instead of one tree per value.
+// The 58 sums of CS_CamMotion added over its 144 threads; every thread gets the totals. The upper half of the threads hands its values
+// to the lower half (all of them at once would not fit into 32 KB), then 58 threads each add one value up over the 72 that are left.
 groupshared float CRCGI_CamShared[72 * CAM_SUMS];
+groupshared float CRCGI_CamTotal[CAM_SUMS];
 groupshared float3 CRCGI_CamJit[144];
-groupshared float3 CRCGI_CamJitZ[144];
 groupshared float2 CRCGI_CamJitMean;
-groupshared float2 CRCGI_CamJitZMean;
+groupshared float4 CRCGI_CamSpeed[144];
 
 void CRCGI_CamGroupSum(inout float v[CAM_SUMS], uint gi)
 {
     GroupMemoryBarrierWithGroupSync();              // every thread has read the previous totals
-    [unroll]
-    for (uint n = 72; n >= 9; n >>= 1)              // 72, 36, 18, 9
-    {
-        if (gi >= n && gi < 2 * n)
-        {
-            [unroll]
-            for (int a = 0; a < CAM_SUMS; a++)
-                CRCGI_CamShared[(gi - n) * CAM_SUMS + a] = v[a];
-        }
-        GroupMemoryBarrierWithGroupSync();
-        if (gi < n)
-        {
-            [unroll]
-            for (int a = 0; a < CAM_SUMS; a++)
-                v[a] += CRCGI_CamShared[gi * CAM_SUMS + a];
-        }
-        GroupMemoryBarrierWithGroupSync();
-    }
-    if (gi < 9)
+    if (gi >= 72)
     {
         [unroll]
         for (int a = 0; a < CAM_SUMS; a++)
-            CRCGI_CamShared[gi * CAM_SUMS + a] = v[a];
+            CRCGI_CamShared[(gi - 72) * CAM_SUMS + a] = v[a];
+    }
+    GroupMemoryBarrierWithGroupSync();
+    if (gi < 72)
+    {
+        [unroll]
+        for (int b = 0; b < CAM_SUMS; b++)
+            CRCGI_CamShared[gi * CAM_SUMS + b] += v[b];
+    }
+    GroupMemoryBarrierWithGroupSync();
+    if (gi < CAM_SUMS)
+    {
+        float sum = 0.0;
+        for (uint k = 0; k < 72; k++)
+            sum += CRCGI_CamShared[k * CAM_SUMS + gi];
+        CRCGI_CamTotal[gi] = sum;
     }
     GroupMemoryBarrierWithGroupSync();
     [unroll]
-    for (int a = 0; a < CAM_SUMS; a++)
-    {
-        float sum = 0.0;
-        [unroll]
-        for (uint k = 0; k < 9; k++)
-            sum += CRCGI_CamShared[k * CAM_SUMS + a];
-        v[a] = sum;
-    }
+    for (int c = 0; c < CAM_SUMS; c++)
+        v[c] = CRCGI_CamTotal[c];
 }
 '''
 
@@ -725,7 +765,7 @@ def prelude(model):
     #define CRCGI_GROUP_Y 8
 #endif
 #ifdef DX10_CS4_COMPAT
-    #error "CRCGI_v4_0.hlsl needs Shader Model 5.0 or newer (typed UAV stores): run DirectX 8, 9 and 10 games through DXVK (Vulkan), or use CRCGI_v4_0_PixelShader.fx"
+    #error "CRCGI_Compute.hlsl needs Shader Model 5.0 or newer (typed UAV stores): run DirectX 8, 9 and 10 games through DXVK (Vulkan), or use CRCGI_Pixel.fx"
 #endif
 
 // Engine values of the frame (register b0).
@@ -890,11 +930,8 @@ def kernel(p, model):
         if atrous_last:
             # The last pass that runs shapes what is shown (ShapeGI, as PS_Atrous4) into Den itself: no copy pass.
             lines += ['    if (DenoiseIterations == %d)' % (int(p.name[-1]) + 1),
-                      '        CRCGI_Out1[id.xy] = float4(ShapeGI(o0.rgb, uv), tex2Dlod(sLuma, float4(uv, 0, 0)).r);']
+                      '        CRCGI_Out1[id.xy] = float4(ShapeGI(InterpolateLight(o0.rgb, uv, %s, 2), uv), tex2Dlod(sLuma, float4(uv, 0, 0)).r);' % '{0}_T, {0}_S'.format({'0': 'sTALin', '1': 'sDenTmp', '2': 'sDenTmp2', '3': 'sDenTmp'}[p.name[-1]])]
     else:
-        if p.name == 'Resolve':
-            lines += ['    [branch]', '    if (DebugView > 0 || GBufferDebugView > 0 || CascadeDebugLevel > 0 || CascadeDebugMode == 2)',
-                      '    {', '        CRCGI_Out0[id.xy] = PS_Debug(pos, uv);', '        return;', '    }']
         if p.name == 'SkyMap':
             lines += ['#if CRCGI_FUSE_SKY', '    if (all(id.xy == 0))', '        CRCGI_Out1[uint2(0, 0)] = PS_Sky(pos, float2(0.5, 0.5));   // the 1 x 1 sky tint',
                       '#endif']
@@ -944,7 +981,7 @@ def compute_passes(model):
             p.runtime_condition = GEOMETRY_ON
         if p.name == 'Edges':
             # The silhouettes of the edge anti-aliasing, and the tiles that have any.
-            p.runtime_condition = '(CRCGI_EDGE_AA && EdgeAA && DebugView == 0 && GBufferDebugView == 0)'
+            p.runtime_condition = '(CRCGI_EDGE_AA && EdgeAA && DebugView == 0 && OcclusionDebugView == 0 && ShaderDebugView == 0)'
             p.outputs.append((PREFIX + 'EdgeTiles', EDGE_TILE_CONDITION))
         if p.name in GI_PASSES:
             p.runtime_condition = GI_ON
@@ -962,7 +999,9 @@ def compute_passes(model):
         if p.name == 'MBMap':
             p.runtime_condition = 'Multibounce != 0 && MultibounceAmount > 0 && %s' % GI_ON
         if p.name == 'Canvas':
-            p.runtime_condition = '(OffscreenCanvas != 0 || GBufferDebugView == 2) && %s' % GI_ON
+            p.runtime_condition = '((OffscreenCanvas != 0 && OffscreenCanvas != 3) || (ShaderDebugView == 8 && OffscreenCanvas != 3)) && %s' % GI_ON
+        if p.name in {'CamPose', 'Cube'}:
+            p.runtime_condition = 'OffscreenCanvas == 3 && %s' % GI_ON
         if p.name == 'SkyMap':
             p.runtime_condition = 'ProcessSkyColor != 0 && SkyMapOn != 0 && %s' % GI_ON
         if p.name in {'Atrous0', 'Atrous1', 'Atrous2', 'Atrous3'}:
@@ -972,7 +1011,7 @@ def compute_passes(model):
         if p.name == 'Atrous4':
             # The fifth pass, or with no denoise at all the shaping of the accumulated light; otherwise the last pass above wrote Den.
             p.runtime_condition = '(DenoiseIterations == 0 || DenoiseIterations >= 5) && %s' % GI_ON
-        if p.name in {'Contact', 'ContactTemporal', 'ContactBH', 'ContactBV'}:
+        if p.name in {'ContactTiles', 'ContactFlat', 'Contact', 'ContactTemporal', 'ContactBH', 'ContactBV'}:
             p.runtime_condition = OCCLUSION_ON
         if p.name == 'ContactBH':
             p.runtime_condition = 'OcclusionBlur > 0 && %s' % OCCLUSION_ON
@@ -985,9 +1024,15 @@ def compute_passes(model):
     resolve.ps = 'PS_Resolve'
     resolve.outputs = [(DEN_OUT, None)]
     # With the GI and the occlusion both off the effect composites nothing from it (the tonemapper conversion alone).
-    resolve.runtime_condition = GEOMETRY_ON
-    # Resolve writes the selected debug view or the final lighting.
+    resolve.runtime_condition = '%s && !%s' % (GEOMETRY_ON, DEBUG_ACTIVE)
     out.append(resolve)
+    # While a debug view is on, its own kernel writes the output instead: the views read most buffers of the pipeline, and inside
+    # Resolve their registers would cost every frame.
+    debug = Pass('Debug', None)
+    debug.ps = 'PS_Debug'
+    debug.outputs = [(DEN_OUT, None)]
+    debug.runtime_condition = DEBUG_ACTIVE
+    out.append(debug)
     return out
 
 
@@ -1031,8 +1076,13 @@ def kernel_reads(hlsl, passes, textures):
     for m in re.finditer(r'^(\w+)\(([^()\n]*)\)\s*;?\s*$', hlsl, re.M):
         if m.group(1) in chunks:
             args = IDENT.findall(m.group(2))
-            for arg in args:
-                made_by.setdefault(arg, []).append((m.group(1), args))
+            body = '\n'.join(hlsl[a:b] for a, b, _ in chunks[m.group(1)])
+            head = re.search(r'#define\s+%s\(([^)]*)\)' % m.group(1), body)
+            if not head:
+                continue
+            for param, value in zip(head.group(1).split(','), m.group(2).split(',')):
+                if re.search(r'\b(?:void|float[234]?|int[234]?|uint|bool)\s+%s\s*\(' % param.strip(), body):
+                    made_by.setdefault(value.strip(), []).append((m.group(1), args))
     sampler_of = {}                                    # sampler or texture identifier -> manifest texture
     for m in re.finditer(r'^#define (\w+)_T (\w+)\s*$', hlsl, re.M):
         if m.group(2) in textures:
@@ -1066,15 +1116,15 @@ def manifest(model, passes, src, hlsl):
     textures = model['textures']
     reads = kernel_reads(hlsl, passes, textures)
     L = []
-    L.append('; CRCGI v4.0: compute offload manifest. Generated by tools/compute-port/port.py from its source; edit the source,')
+    L.append('; CRCGI v5.0: compute offload manifest. Generated by tools/compute-port/port.py from its source; edit the source,')
     L.append('; not this file. Format: Docs/integration.md.')
     L.append('')
     L.append('[Shader]')
     L.append('TargetFX = %s' % FX_NAME)
     L.append('Technique = %s' % TECHNIQUE)
-    L.append('ComputeFile = CRCGI_v4_0.hlsl')
+    L.append('ComputeFile = CRCGI_Compute.hlsl')
     L.append('EnableMacro = CRCGI_ADDON_COMPUTE')
-    L.append('Version = 4.0.0')
+    L.append('Version = 5.0.0')
     L.append('')
     L.append('; Read from ReShade on every reload; the value after = is the default when ReShade does not define it (the effect\'s own).')
     L.append('[Preprocessor]')
@@ -1112,8 +1162,9 @@ def manifest(model, passes, src, hlsl):
         L.append('Height = %s' % t.expr('Height', '1'))
         L.append('Format = %s' % t.expr('Format', 'RGBA8'))
         mips = t.expr('MipLevels', '1')
-        if t.history_of:
-            mips = textures[t.history_of].expr('MipLevels', '1')
+        partner = t.history_of or HISTORY.get(t.name)       # a swapped pair has the levels either of its names declares
+        if partner and mips == '1':
+            mips = textures[partner].expr('MipLevels', '1')
         if mips != '1':
             L.append('MipLevels = %s' % mips)
         c = t.condition()
@@ -1128,7 +1179,7 @@ def manifest(model, passes, src, hlsl):
     for p in passes:
         L.append('[Pass.%s]' % p.name)
         L.append('Kernel = CS_%s' % p.name)
-        if p.name in ('LumStats', 'CamMotion'):
+        if p.name in ('LumStats', 'CamMotion', 'CamPose'):
             L.append('DispatchX = 1')
             L.append('DispatchY = 1')
         else:
@@ -1140,7 +1191,7 @@ def manifest(model, passes, src, hlsl):
                     groups = ('((%s) + 15) / 16' if axis == 'X' else '((%s) + 3) / 4') % size
                     groups = 'CRCGI_ROW_GROUPS ? %s : ((%s) + 7) / 8' % (groups, size)
                 if p.name.startswith('Cascade') and int(p.name[-1]) >= 2:
-                    tile = '(CRCGI_BASE_TILE * %d)' % (1 << int(p.name[-1]))
+                    tile = str(2 << int(p.name[-1]))
                     groups = 'CRCGI_SHARE_PROBE_DATA && %s <= 32 ? (%s) / %s : (%s)' % (tile, size, tile, groups)
                 L.append('Dispatch%s = %s' % (axis, groups))
         L.append('DispatchZ = 1')
@@ -1233,7 +1284,7 @@ def thin_fx(src, model, composite_text):
         '    float4 bb = tex2Dlod(ReShade::BackBuffer, float4(uv, 0, 0));\n'
         '    if (tex2Dlod(sStatus, float4(0.5, 0.5, 0, 0)).r < 0.5 || tex2Dlod(sUIMask, float4(uv, 0, 0)).r > 0.5)\n'
         '        return bb + _keep;\n'
-        '    if (DebugView > 0 || GBufferDebugView > 0 || CascadeDebugLevel > 0 || CascadeDebugMode == 2)\n'
+        '    if (DebugView > 0 || OcclusionDebugView > 0 || ShaderDebugView > 0 || CascadeDebugLevel > 0 || CascadeDebugMode == 2)\n'
         '        return float4(tex2Dlod(sDenOut, float4(uv, 0, 0)).rgb, 1.0) + _keep;\n'
         '\n'
         '    float3 raw = BackBufferWork(uv);\n'
@@ -1258,10 +1309,10 @@ def thin_fx(src, model, composite_text):
     # screen statistics to test the depth with).
     edge = replace_once(edge, '    if (!EdgeAAOn() || !SceneHasDepth())\n', '    if (!EdgeAAOn())\n')
 
-    roots = set(IDENT.findall(new_comp)) | set(IDENT.findall(edge)) | {'GBView'}
+    roots = set(IDENT.findall(new_comp)) | set(IDENT.findall(edge)) | {'GBView', 'DbgView'}
     need = closure(src, chunks, roots, stop=tun_names | {'PS_Composite', 'PS_EdgeAABlend', 'EdgeTopArea', 'EdgeLeftArea', 'EdgeRun', 'EdgeTurn',
-                                                         'EdgeLineH', 'EdgeArea', 'GBufferDebugView'})
-    need.discard('GBView')              # written once with the UI below
+                                                         'EdgeLineH', 'EdgeArea', 'ShaderDebugView'})
+    need -= {'GBView', 'DbgView'}       # written once with the UI below
     edge_names = {'EdgeRun', 'EdgeTurn', 'EdgeLineH', 'EdgeArea', 'EdgeTopArea', 'EdgeLeftArea', 'PS_EdgeAABlend'}
     for n in list(need):
         for a, b, _ in chunks[n]:
@@ -1284,8 +1335,9 @@ def thin_fx(src, model, composite_text):
     uni = parse_uniforms(src)
     ui_start = src.rfind('// ============================================================================\n// SECTION: Setup')
     ui_text = src[ui_start:uni[-1]['end']] + '\n'
-    gbview = chunks['GBView'][0]
-    ui_text += '\n' + src[gbview[0]:gbview[1]] + '\n'
+    for view in ('DbgView', 'GBView'):
+        at = chunks[view][0]
+        ui_text += '\n' + src[at[0]:at[1]] + '\n'
 
     code_so_far = '\n'.join(body) + new_comp + edge
     unused = []
@@ -1313,7 +1365,7 @@ def thin_fx(src, model, composite_text):
 
     fx = []
     fx.append('#ifndef CRCGI_ADDON_COMPUTE\n'
-              '    #error "This CRCGI_v4_0.fx is the compute build: it needs the CRCGI v4.0 Compute Offload add-on (DirectX 11, DirectX 12, Vulkan or OpenGL 4.3+; DirectX 8, 9 and 10 games through DXVK). Without the add-on use the pixel-shader build, CRCGI_v4_0_PixelShader.fx."\n'
+              '    #error "This CRCGI_Compute.fx is the compute build: it needs the CRCGI v5.0 Compute Offload add-on (DirectX 11, DirectX 12, Vulkan or OpenGL 4.3+; DirectX 8, 9 and 10 games through DXVK). Without the add-on use the pixel-shader build, CRCGI_Pixel.fx."\n'
               '#endif\n\n')
     fx.append('#include "ReShade.fxh"\n\n')
     fx.append('// ----------------------------------------------------------------------------\n'
@@ -1335,7 +1387,7 @@ def thin_fx(src, model, composite_text):
         'sampler2D sStatus { Texture = texStatus; MinFilter = POINT; MagFilter = POINT; MipFilter = POINT; };\n'
         'texture2D texTMState : CRCGI_TM;            // 1 x 1: the tonemapper conversion state (Convert Tonemapper)\n'
         'sampler2D sTM { Texture = texTMState; MinFilter = POINT; MagFilter = POINT; MipFilter = POINT; };\n'
-        'texture2D CRCGIV40_Lum : CRCGI_LUM; // depth orientation readback\n'
+        'texture2D CRCGIV50_Lum : CRCGI_LUM; // depth orientation readback\n'
         '#if CRCGI_EDGE_AA\n'
         'texture2D texEdges : CRCGI_EDGES;           // full resolution: rg = depth silhouettes (top, left)\n'
         'sampler2D sEdges { Texture = texEdges; MinFilter = POINT; MagFilter = POINT; MipFilter = POINT; };\n'
@@ -1354,7 +1406,7 @@ def thin_fx(src, model, composite_text):
     def_lines = ''.join('    def_%s = %s;\n' % (n.ljust(width), n) for n in reported)
     fx.append(
         ('technique %s <\n' % TECHNIQUE) +
-        '    ui_label = "CRCGI v4.0 (compute)";\n'
+        '    ui_label = "CRCGI v5.0 (compute)";\n'
         '    ui_tooltip = "Compensated Radiance Cascade Global Illumination, computed by the CRCGI Compute Offload add-on (DirectX 11, DirectX 12,\\n"\n'
         '                 "Vulkan or OpenGL 4.3+). This effect holds the settings and blends the result into the picture.";\n'
         '    // the definitions the effect compiled with, checked by the add-on against its kernels (a difference stops the add-on)\n'
@@ -1372,16 +1424,31 @@ def thin_fx(src, model, composite_text):
 def pixel_fx(src):
     """The pixel-shader build: the source itself, with its menu levels and the release header and technique."""
     t = re.sub(r'\A/\*.*?\*/\n+', '', src, count=1, flags=re.S)     # the source keeps no file header either
-    technique = ('technique CRCGI_v4_0 <\n'
-                 '    ui_label = "CRCGI v4.0";\n'
+    technique = ('technique CRCGI <\n'
+                 '    ui_label = "CRCGI v5.0";\n'
                  '    ui_tooltip = "Compensated Radiance Cascade Global Illumination: screen-space GI, multibounce and contact / overhang\\n"\n'
                  '                 "occlusion (CTAO). Pixel-shader build, no add-on needed.";\n'
                  '>\n')
-    t, n = re.subn(r'technique CRCGI_v4_0 <\n.*?\n>\n', lambda m: technique, t, count=1, flags=re.S)
+    t, n = re.subn(r'technique CRCGI <\n.*?\n>\n', lambda m: technique, t, count=1, flags=re.S)
     if n != 1:
         fail('pixel build: technique not found')
+    t = derive_coordinates(split_camera_fit(t))
+    # The runtime switch of the compute add-on as a definition of its own.
+    t = replace_once(t, """#ifndef CRCGI_COMPUTE_KERNEL
+    #define CRCGI_OptimizationFlags 0u
+#endif
+""", """#define CRCGI_OptimizationFlags uint(CRCGI_GI_CHECKERBOARD)
+""")
+    t = replace_once(t, """#ifndef CRCGI_OCCLUSION_DIVISOR
+""", """#ifndef CRCGI_GI_CHECKERBOARD
+    #define CRCGI_GI_CHECKERBOARD 1      // 1 (default) = the far cascades trace half of their probes per frame, in a checkerboard; 0 = all of them
+#endif
+
+#ifndef CRCGI_OCCLUSION_DIVISOR
+""")
     # Layer attenuation uses an add-on capture unavailable to the pixel effect.
     t = re.sub(r'^uniform float FogDimsLighting <.*?^> = [^;]+;\n', '', t, flags=re.M | re.S)
+    t = re.sub(r'^uniform bool FogVeilFallback <.*?^> = [^;]+;\n', '', t, flags=re.M | re.S)
     return format_ui(t)
 
 
@@ -1443,6 +1510,9 @@ def main():
         if p.name == 'CamMotion':
             kernels.append(CAMMOTION_KERNEL)
             continue
+        if p.name == 'CamPose':
+            kernels.append(cond_wrap(p.cond, [CAMPOSE_KERNEL]) if p.cond else CAMPOSE_KERNEL)
+            continue
         if len(p.outputs) > MAX_OUTPUTS:
             fail('pass %s: %d outputs' % (p.name, len(p.outputs)))
         kernels.append(cond_wrap(p.cond, [kernel(p, model)]) if p.cond else kernel(p, model))
@@ -1458,8 +1528,8 @@ def main():
     fx = thin_fx(src, model, composite_text)
     fx = re.sub(r'\n{3,}', '\n\n', fx)
 
-    write(os.path.join(REPO, 'Compute Shader', 'CRCGI_v4_0.hlsl'), hlsl)
-    write(os.path.join(REPO, 'Compute Shader', 'CRCGI_v4_0.compute.ini'), ini + '\n')
+    write(os.path.join(REPO, 'Compute Shader', 'CRCGI_Compute.hlsl'), hlsl)
+    write(os.path.join(REPO, 'Compute Shader', 'CRCGI_Compute.compute.ini'), ini + '\n')
     write(os.path.join(REPO, 'Compute Shader', FX_NAME), fx)
     from pixel_modules import emit_pixel
     emit_pixel(os.path.join(REPO, 'Pixel Shaders'), PIXEL_FX_NAME, pixel_fx(src))

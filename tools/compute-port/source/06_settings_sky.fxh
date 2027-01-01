@@ -43,15 +43,16 @@ uniform float SkySaturation <
     ui_label = "Sky Tint Saturation";
     ui_tooltip = "Saturation of the sky tint. 0 = plain white sky light whatever the source, 1 = the sampled or custom colour as it is, "
                  "above 1 = exaggerated.";
-> = 0.54;
+> = 1.0;
 
 uniform float SkyColorInfluence <
     ui_category = "Sky"; ui_category_closed = true;
     ui_type = "slider"; ui_min = 0.0; ui_max = 1.0;
     ui_label = "Sky Light Strength";
-    ui_tooltip = "Brightness of the sky ambient added to the GI. 0 = off. Small values are enough because it is added on top of the "
-                 "bounce; too much flattens the image with a uniform glow.";
-> = 0.02;
+    ui_tooltip = "Brightness of the sky ambient under an open sky, in linear light (1 = paper white). 0 = off. Small values are enough "
+                 "because it is added on top of the bounce; too much flattens the image with a uniform glow. Merge Sky Occlusion Tolerance, "
+                 "Sky Occlusion Contrast and Sky Fully-Open Threshold only show as far as this light does.";
+> = 0.005;
 
 uniform float SkyOcclusionContrast <
     ui_category = "Sky"; ui_category_closed = true;
@@ -60,7 +61,7 @@ uniform float SkyOcclusionContrast <
     ui_tooltip = "How hard the cascades' sky visibility cuts the sky light. 0 = ignores visibility (a flat ambient everywhere). Higher = "
                  "sky light drops off faster as an area becomes enclosed. It only removes sky light, it never darkens the image. Look at "
                  "Debug View > Cascade Visibility.";
-> = 2.19;
+> = 2.4;
 
 uniform bool SkyMapOn <
     ui_category = "Sky"; ui_category_closed = true;
@@ -77,7 +78,7 @@ uniform float SkyMapBrightness <
     ui_tooltip = "How much of the sky's brightness gradient (not only its colour) reaches the GI. 0 = colour only, 1 = brighter parts of "
                  "the sky give proportionally more light. The average stays at Sky Light Strength either way. Only used with Directional "
                  "Sky Map on.";
-> = 0.6;
+> = 0.25;
 
 uniform float SkyVisibilityNorm <
     ui_category = "Sky"; ui_category_closed = true;
@@ -85,7 +86,17 @@ uniform float SkyVisibilityNorm <
     ui_label = "Sky Fully-Open Threshold";
     ui_tooltip = "Sky visibility at or above this counts as fully open. Lower = more areas count as fully open, higher = only very open "
                  "areas get the full sky light. 0 = any visibility counts as fully open.";
-> = 0.92;
+> = 0.95;
+
+uniform float SkyEnclosure <
+    ui_category = "Sky"; ui_category_closed = true;
+    ui_type = "slider"; ui_min = 0.0; ui_max = 1.0; ui_step = 0.01;
+    ui_label = "Sky Enclosure Detection";
+    ui_tooltip = "Keeps sky light out of interiors. A ray that finds nothing on screen is looked up in the world-space canvas: a wall or "
+                 "ceiling seen there earlier blocks it (and gives its light), seen sky lets it through, and a direction never seen "
+                 "counts as open by the share of the upward directions seen so far that were sky. 1 = in full, 0 = everything the "
+                 "screen does not show counts as open sky. Needs Off-Screen Canvas on Permanent, world-space.";
+> = 0.75;
 
 uniform float SkyDirLow <
     ui_category = "Sky"; ui_category_closed = true;
@@ -93,7 +104,7 @@ uniform float SkyDirLow <
     ui_label = "Sky Direction Start";
     ui_tooltip = "Where a probe direction starts counting as sky-facing, by its upward component (-1 straight down, 0 horizon, 1 "
                  "straight up). Directions below this carry no sky light.";
-> = 0.12;
+> = 0.585;
 
 uniform float SkyDirHigh <
     ui_category = "Sky"; ui_category_closed = true;
@@ -101,7 +112,7 @@ uniform float SkyDirHigh <
     ui_label = "Sky Direction Full";
     ui_tooltip = "The upward component at which a direction counts fully as sky-facing. The weight rises smoothly between Sky Direction "
                  "Start and this value.";
-> = 0.3;
+> = 0.79;
 
 uniform float SkyEdgeFade <
     ui_category = "Sky"; ui_category_closed = true;
@@ -109,7 +120,7 @@ uniform float SkyEdgeFade <
     ui_label = "Sky Screen-Edge Fade";
     ui_tooltip = "Fades the sky light out within this fraction of the screen border, to hide that visibility is unknown past the edge. 0 "
                  "= no fade.";
-> = 0.015;
+> = 0.0;
 
 // ============================================================================
 // SECTION: Range & Falloff
@@ -120,12 +131,12 @@ uniform float GIDistanceCutoff <
     ui_category = "Range & Falloff"; ui_category_closed = true;
     ui_type = "slider"; ui_min = 0.05; ui_max = 1.5;
     ui_label = "Max GI Distance (linear depth)";
-    ui_tooltip = "Linear depth where the GI has fully faded out, pixels farther than this get none (look at Debug View > Linear Depth to "
+    ui_tooltip = "Linear depth where the GI has fully faded out, pixels farther than this get none (look at Shader View > Linear Depth to "
                  "see where your scene falls). Games spread depth differently, so the useful value changes per game. Values above 1 "
                  "never cut anything. Lower it to save GI on far scenery.\n"
                  "GI Distance Fade Width sets how gradual the fade is. Fade With Receiver Distance also weakens GI with depth, use that one "
                  "for a gentle falloff and this one as a hard limit.";
-> = 1.5;
+> = 1.0;
 
 uniform float GIDistanceFadeWidth <
     ui_category = "Range & Falloff"; ui_category_closed = true;
@@ -141,10 +152,10 @@ uniform float OcclusionDistanceCutoff <
     ui_label = "Max Occlusion Distance (linear depth)";
     ui_tooltip = "Linear depth where the Occlusion has fully faded out, the same way Max GI Distance fades the GI but set on its own. "
                  "Pixels farther than this get no occlusion, and the occlusion pass skips them (it costs nothing there). Lower it so "
-                 "the occlusion blends into the distance instead of darkening fog and haze. Values above 1 never cut anything. Look at Debug "
+                 "the occlusion blends into the distance instead of darkening fog and haze. Values above 1 never cut anything. Look at Shader "
                  "View > Linear Depth to see where your scene falls.\n"
                  "Occlusion Distance Fade Width sets how gradual the fade is.";
-> = 1.5;
+> = 1.0;
 
 uniform float OcclusionDistanceFadeWidth <
     ui_category = "Range & Falloff"; ui_category_closed = true;
@@ -158,12 +169,10 @@ uniform float MergeEnergyCarry <
     ui_category = "Range & Falloff"; ui_category_closed = true;
     ui_type = "slider"; ui_min = 0.5; ui_max = 1.6; ui_step = 0.005;
     ui_label = "Cascade Level Energy Transfer";
-    ui_tooltip = "How much of the light a farther cascade hands down survives the merge. Each merge multiplies it by this, once per 4x "
-                 "step in distance, so it compounds from the far cascades toward the near ones. 1 = unchanged. Above 1 makes up the "
-                 "energy far cascades lose (missed thin geometry, interpolation, depth rejection). Below 1 favours near light. Only "
-                 "light is scaled, never visibility.\n"
-                 "Energy Carry From Cascade limits which merges it applies to.";
-> = 1.3;
+    ui_tooltip = "Gain on the light a farther cascade hands down, once per 4x step in distance, so it compounds toward the near cascades. "
+                 "1 = the plain merge; above 1 bright light travels farther and adds up (brighter), below 1 it dies sooner.\n"
+                 "Energy Carry From Cascade sets which merges it applies to.";
+> = 1.075;
 
 uniform float ProximityCameraDistanceInfluence <
     ui_category = "Range & Falloff"; ui_category_closed = true;
@@ -173,7 +182,7 @@ uniform float ProximityCameraDistanceInfluence <
                  "nothing left at the far plane.\n"
                  "It overlaps with Max GI Distance (both fade the GI with depth): use this for a gentle falloff and Max GI Distance as a "
                  "hard limit.";
-> = 0.0;
+> = 0.3;
 
 uniform float HitDistanceFalloff <
     ui_category = "Range & Falloff"; ui_category_closed = true;

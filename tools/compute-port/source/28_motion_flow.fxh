@@ -9,7 +9,7 @@
 // off-screen canvas. When none of them is on, the search (and the luminance it reads) is skipped.
 bool FlowNeeded()
 {
-    return TemporalOn || Multibounce || RelitBias > 0.0 || OffscreenCanvas != 0 || AutoFOV != 0 || DebugView == 10 || DebugView == 12;
+    return TemporalOn || Multibounce || RelitBias > 0.0 || OffscreenCanvas != 0 || AutoFOV != 0 || DbgView() == 10 || DbgView() == 12;
 }
 
 // The pyramid's base: the box average of the whole full-res footprint of the cascade texel, in YCoCg (r = luminance, g = Co, b = Cg;
@@ -65,15 +65,15 @@ float4 NAME(float4 pos : SV_Position, float2 uv : TexCoord) : SV_Target \
     float2 pred = PRED; \
     float zCur = GetLinearDepth(uv); \
     float4 lcv = tex2Dlod(sLuma, float4(uv, 0, LOD)); \
-    float lc0 = lcv.r; \
-    float2 cc0 = lcv.gb; \
-    float lc1 = tex2Dlod(sLuma, float4(uv + float2(texUV.x, 0), 0, LOD)).r; \
-    float lc2 = tex2Dlod(sLuma, float4(uv - float2(texUV.x, 0), 0, LOD)).r; \
-    float lc3 = tex2Dlod(sLuma, float4(uv + float2(0, texUV.y), 0, LOD)).r; \
-    float lc4 = tex2Dlod(sLuma, float4(uv - float2(0, texUV.y), 0, LOD)).r; \
-    float lp[(2 * (RADIUS) + 3) * (2 * (RADIUS) + 3)]; \
+    rc_float lc0 = rc_float(lcv.r); \
+    rc_float2 cc0 = rc_float2(lcv.gb); \
+    rc_float lc1 = rc_float(tex2Dlod(sLuma, float4(uv + float2(texUV.x, 0), 0, LOD)).r); \
+    rc_float lc2 = rc_float(tex2Dlod(sLuma, float4(uv - float2(texUV.x, 0), 0, LOD)).r); \
+    rc_float lc3 = rc_float(tex2Dlod(sLuma, float4(uv + float2(0, texUV.y), 0, LOD)).r); \
+    rc_float lc4 = rc_float(tex2Dlod(sLuma, float4(uv - float2(0, texUV.y), 0, LOD)).r); \
+    rc_float lp[(2 * (RADIUS) + 3) * (2 * (RADIUS) + 3)]; \
     float zp[(2 * (RADIUS) + 1) * (2 * (RADIUS) + 1)]; \
-    float2 cp[(2 * (RADIUS) + 1) * (2 * (RADIUS) + 1)]; \
+    rc_float2 cp[(2 * (RADIUS) + 1) * (2 * (RADIUS) + 1)]; \
     [unroll] \
     for (int gy = 0; gy < 2 * (RADIUS) + 3; gy++) \
     { \
@@ -82,11 +82,11 @@ float4 NAME(float4 pos : SV_Position, float2 uv : TexCoord) : SV_Target \
         { \
             float2 uvG = uv - (pred + float2(float(gx - (RADIUS) - 1), float(gy - (RADIUS) - 1)) * texPx) * ReShade::PixelSize; \
             float4 spv = tex2Dlod(sLumaPrev, float4(uvG, 0, LOD)); \
-            lp[gy * (2 * (RADIUS) + 3) + gx] = spv.r; \
+            lp[gy * (2 * (RADIUS) + 3) + gx] = rc_float(spv.r); \
             if (gx >= 1 && gx <= 2 * (RADIUS) + 1 && gy >= 1 && gy <= 2 * (RADIUS) + 1) \
             { \
                 zp[max((gy - 1) * (2 * (RADIUS) + 1) + (gx - 1), 0)] = tex2Dlod(sGeoPrev, float4(uvG, 0, 0)).z; \
-                cp[max((gy - 1) * (2 * (RADIUS) + 1) + (gx - 1), 0)] = spv.gb; \
+                cp[max((gy - 1) * (2 * (RADIUS) + 1) + (gx - 1), 0)] = rc_float2(spv.gb); \
             } \
         } \
     } \
@@ -103,19 +103,19 @@ float4 NAME(float4 pos : SV_Position, float2 uv : TexCoord) : SV_Target \
         { \
             int c = (oy + (RADIUS) + 1) * (2 * (RADIUS) + 3) + (ox + (RADIUS) + 1); \
             int ci = (oy + (RADIUS)) * (2 * (RADIUS) + 1) + (ox + (RADIUS)); \
-            float patchY = (abs(lc0 - lp[c]) + abs(lc1 - lp[c - 1]) + abs(lc2 - lp[c + 1]) \
-                         + abs(lc3 - lp[c - (2 * (RADIUS) + 3)]) + abs(lc4 - lp[c + (2 * (RADIUS) + 3)])) * 0.2; \
-            float2 dcc = abs(cc0 - cp[ci]); \
-            float patchC = 0.25 * (dcc.x + dcc.y); \
+            rc_float patchY = (abs(lc0 - lp[c]) + abs(lc1 - lp[c - 1]) + abs(lc2 - lp[c + 1]) \
+                         + abs(lc3 - lp[c - (2 * (RADIUS) + 3)]) + abs(lc4 - lp[c + (2 * (RADIUS) + 3)])) * rc_float(0.2); \
+            rc_float2 dcc = abs(cc0 - cp[ci]); \
+            rc_float patchC = rc_float(0.25) * (dcc.x + dcc.y); \
             float zPrev = zp[ci]; \
-            float cost = patchY + patchC + 0.03 * saturate(RelDepth(zPrev, zCur) * 4.0) + 0.004 * length(float2(float(ox), float(oy))); \
+            float cost = float(patchY + patchC) + 0.03 * saturate(RelDepth(zPrev, zCur) * 4.0) + 0.004 * length(float2(float(ox), float(oy))); \
             bool apart = max(abs(ox - bestO.x), abs(oy - bestO.y)) > 1; \
             if (cost < best) \
             { \
                 if (best < second && apart) \
                     second = best; \
                 best = cost; \
-                bestPatch = patchY + 0.5 * patchC; \
+                bestPatch = float(patchY) + 0.5 * float(patchC); \
                 bestM = pred + float2(float(ox), float(oy)) * texPx; \
                 bestO = int2(ox, oy); \
             } \

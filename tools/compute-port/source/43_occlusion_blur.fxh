@@ -5,7 +5,7 @@ float4 ContactBlur(float2 uv, sampler2D src, float2 axis)
         discard;
     float3 c3 = tex2Dlod(src, float4(uv, 0, 0)).rgb;
     float2 c = c3.xy;
-    if (OcclusionBlur <= 0.0 || c.y >= SkyDepthThreshold || c.y <= 0.0)
+    if (OcclusionBlur <= 0.0 || c.y >= SkyDepthThreshold || c.y <= 0.0 || ContactFlatAt(uv))
         return float4(c, c3.z, 1);
     float2 step = axis / CT_SIZE;                                  // one contact texel
     float2 np = tex2Dlod(src, float4(uv + step, 0, 0)).rg;
@@ -34,8 +34,8 @@ float4 ContactBlur(float2 uv, sampler2D src, float2 axis)
         float2 t = tex2Dlod(src, float4(uv + step * d, 0, 0)).rg;
         float zPred = c.y + slope * d;
         float wd = (t.y > 0.0 && t.y < SkyDepthThreshold) ? exp(-abs(t.y - zPred) / (zTol * (1.0 + 0.1 * abs(d)))) : 0.0;
-        float w = exp(-float(k * k) / 9.68) * wd;
-        sum += rc_float(t.x * w);
+        rc_float w = rc_float(exp(-float(k * k) / 9.68) * wd);
+        sum += rc_float(t.x) * w;
         ws += w;
     }
     return float4(lerp(c.x, float(sum) / ws, saturate(OcclusionBlur)), c.y, c3.z, 1);
@@ -61,7 +61,8 @@ float ContactSurround(float2 uv, float Tc, float z, sampler2D src)
     float3 P = ViewPosT(uvP, z, th);
     float rOut = max(OcclusionSurroundTexels * RC_DIV * 0.8, 2.0 * CT_PX);
     float foot = max(TexelSizeFull(z) * rOut * 0.6, 1e-6);
-    float wAll = 1.0, TAll = Tc;
+    float wAll = 1.0;
+    rc_float TAll = rc_float(Tc);
     [unroll]
     for (int j = 0; j < 8; j++)
     {
@@ -72,7 +73,7 @@ float ContactSurround(float2 uv, float Tc, float z, sampler2D src)
             float d = dot(ViewPosT(u, t.y, th) - P, n) / foot;
             float w = exp(-0.5 * d * d);
             wAll += w;
-            TAll += t.x * w;
+            TAll += rc_float(t.x) * rc_float(w);
         }
     }
     return TAll / wAll;
@@ -82,6 +83,8 @@ float4 PS_ContactBV(float4 pos : SV_Position, float2 uv : TexCoord) : SV_Target
 {
     if (!ContactOn())
         discard;
+    if (ContactFlatAt(uv))
+        return float4(1, tex2Dlod(sContactTemporal, float4(uv, 0, 0)).g, 1, 1);   // open, and so are its surroundings
     if (OcclusionBlur <= 0.0)
     {
         float4 bypass = tex2Dlod(sContactTemporal, float4(uv, 0, 0));

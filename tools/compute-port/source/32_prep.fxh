@@ -19,6 +19,16 @@ float PickupExpansion(float3 work)
     return clamp(dot(sc, LUMA) / max(lm, 1.0e-4) * midScale, 1.0, HDRPickupRange);
 }
 
+// The colour of a light source. Display range clips the strongest channels of a coloured lamp first, which washes it out toward white:
+// what is left of its saturation S is raised to 1 - (1 - S)^(1 + Emitter Color Boost) at the same hue and luminance.
+float3 EmitterColor(float3 seen, float emitter)
+{
+    if (emitter <= 0.0)
+        return seen;
+    float3 c = SaturationGain(seen, 1.0 + EmitterColorBoost * emitter);
+    return lerp(dot(seen, LUMA).xxx, c, lerp(1.0, EmitterColorInfluence, emitter));
+}
+
 // Depth selection window of the Prep pass: the texel's own block of CRCGI_RESOLUTION_DIVISOR^2 pixels plus a margin of half a texel
 // (at least one pixel) on every side: 3 x 3 at divisor 1, 4 x 4 at 2, 8 x 8 at 4 (the divisor check at the top allows no other).
 #if CRCGI_RESOLUTION_DIVISOR == 1
@@ -47,7 +57,7 @@ void PrepPlaneFit(float zw[PREP_W * PREP_W], int p0, out float z0, out float a, 
     z0 = zp - a * (float(ix) - c) - b * (float(iy) - c);
     float tau = max(zp * 0.004, 2.0e-5 * zp * zp);
     cov = 0.0;
-    [unroll]
+    [loop]
     for (int it = 0; it < 2; it++)
     {
         float sw = 0.0, sx = 0.0, sy = 0.0, sxx = 0.0, sxy = 0.0, syy = 0.0, sz = 0.0, sxz = 0.0, syz = 0.0;
@@ -76,6 +86,8 @@ void PrepPlaneFit(float zw[PREP_W * PREP_W], int p0, out float z0, out float a, 
             a  = (c01 * sz + c11 * sxz + c12 * syz) / det;
             b  = (c02 * sz + c12 * sxz + c22 * syz) / det;
         }
+        if (cov > 0.97)
+            break;                                       // the whole window is one plane: the second round would find the same one
     }
 }
 
@@ -103,7 +115,7 @@ void PS_Prep(float4 pos : SV_Position, float2 uv : TexCoord, out float4 geoZ : S
     for (int k = 0; k < PREP_W * PREP_W; k++)
     {
         int ix = k % PREP_W, iy = k / PREP_W;
-        float z = max(GetStabilizedLinearDepth(uv + (float2(ix, iy) - c) * px), 1e-4);
+        float z = max(GetLinearDepth(uv + (float2(ix, iy) - c) * px), 1e-4);
         zw[k] = z;
         bool core = ix >= PREP_M && ix < PREP_M + CRCGI_RESOLUTION_DIVISOR && iy >= PREP_M && iy < PREP_M + CRCGI_RESOLUTION_DIVISOR;
         if (core && z < zmin)
@@ -111,6 +123,34 @@ void PS_Prep(float4 pos : SV_Position, float2 uv : TexCoord, out float4 geoZ : S
             zmin = z;
             p0 = k;
         }
+    }
+
+    // The surface this texel held last frame, where the picture moved from. An upscaler or TAA shifts the depth by a fraction of a
+    // pixel every frame, so a blade, a wire or a silhouette at the border of the block is inside it in one frame and outside in the
+    // next, and the texel (its light, its probe, its history) flips between the feature and what is behind it. The window reaches
+    // PREP_M pixels past the block: while last frame's nearer surface is still in it, the texel stays on it.
+    float4 geoWas = float4(0, 0, 0, 0);
+    if (TemporalOn && CamStateAt(4).x < 0.5)
+    {
+        float2 uvWas = HistoryUV(uv, tex2Dlod(sFlow0, float4(uv, 0, 0)).xy);
+        if (all(uvWas > 0.0) && all(uvWas < 1.0))
+            geoWas = tex2Dlod(sGeoPrev, float4(uvWas, 0, 0));
+    }
+    [branch]
+    if (geoWas.z > 0.0 && geoWas.z < zmin * 0.98)
+    {
+        float miss = 0.015 * geoWas.z;
+        [loop]
+        for (int k2 = 0; k2 < PREP_W * PREP_W; k2++)
+        {
+            float off = abs(zw[k2] - geoWas.z);
+            if (off < miss)
+            {
+                miss = off;
+                p0 = k2;
+            }
+        }
+        zmin = zw[p0];
     }
 
     float z0, a, b, cov;
@@ -150,12 +190,37 @@ void PS_Prep(float4 pos : SV_Position, float2 uv : TexCoord, out float4 geoZ : S
     float w = z0 + dot(float2(a, b), oc);
     float fittedZ = w > 1e-6 ? rcp(w) : zp;
     float pixelSpan = abs(oc.x - o0.x) + abs(oc.y - o0.y);
-    float allowance = zp * (0.02 + PixelAngle() * pixelSpan / max(sin(SilhouetteAngle * (RC_PI / 180.0)), 1e-4));
+    float2 th = TanHalf();
+    float allowance = zp * (0.02 + PixelAngleT(th) * pixelSpan / max(sin(SilhouetteAngle * (RC_PI / 180.0)), 1e-4));
     float zc = max(zp + sign(fittedZ - zp) * SoftDepthCap(abs(fittedZ - zp), allowance), 1e-4);
-    float3 pc = ViewPos(uvc, zc);
+    float3 pc = ViewPosT(uvc, zc, th);
     // The normal of the full-resolution geometry pass (run before this one) at the chosen pixel: rebuilt and, with Smoothed Normals,
-    // averaged once per frame there. Thin features still turn towards the camera at this resolution.
-    float3 n = GeoFullAtZ(uvc, zp).xyz;
+    // averaged once per frame there, then blended towards the fitted plane's normal below. Thin features still turn towards the camera
+    // at this resolution.
+    float4 geoC = GeoFullAtZ(uvc, zp);
+    float3 n = geoC.xyz;
+    if (SmoothNormals)
+    {
+        // The shade normal (cascade rays, parent merging and the contact occlusion read it) from the plane this pass has just fitted
+        // over its whole window: w = z0 + a x + b y in inverse depth is n . R(uv) / d, so (a, b) are the normal's x and y over the view
+        // plane's step per pixel and z0 gives its z; faced to the camera. It is steadier than the 3 x 3 rebuild of GeoFull, which turns
+        // with a pixel of depth noise when an upscaler jitters the depth. GeoFull itself stays as it is, so the upsample, the resolve and
+        // the silhouettes keep their crisp normal. Weight: Normal Smoothing Radius (the larger, the more of the plane), only where the
+        // plane covers the window (thin features and silhouette pixels have little say), and, by Normal Smoothing Edge Stop, not across
+        // a crease where the two normals part.
+        float3 r0 = ViewPosT(uv, 1.0, th);
+        float2 rpx = ViewPosT(uv + px, 1.0, th).xy - r0.xy;
+        float3 npl = float3(a / rpx.x, b / rpx.y, 0.0);
+        npl.z = z0 - dot(npl.xy, r0.xy);
+        npl = -normalize(npl);
+        float crease = saturate((dot(n, npl) - 0.5) / 0.4);
+        // The window reaches past the screen's border there, and what it reads out there repeats the border's depth, which flattens the
+        // fitted plane and turns its normal to the camera: the plane's say fades out over the last window width of the screen.
+        float2 em = min(uv, 1.0 - uv) / ((c + 1.0) * px);
+        float kPlane = saturate(NormalSmoothTexels / 1.5) * (1.0 - max(thin, geoC.w)) * smoothstep(0.35, 0.75, cov)
+                     * lerp(1.0, crease, NormalSmoothEdgeStop) * saturate(min(em.x, em.y));
+        n = normalize(lerp(n, npl, kPlane));
+    }
     n = normalize(lerp(n, -normalize(pc), thin));
 
     // Thickness from the silhouette: opposing depth edges along an axis give a screen-space chord estimate (2 sqrt(d1 d2)). It is not
@@ -175,64 +240,75 @@ void PS_Prep(float4 pos : SV_Position, float2 uv : TexCoord, out float4 geoZ : S
     float thick;
     {
         float gapZ = SilhouetteDepthGap * zc;
+        int searchSteps = clamp(SilhouetteSearchSteps, 1, 6);
+        float reach = float(int(1) << (searchSteps - 1));   // the last distance searched
+        float capPx = 1.1 * ObjectThickness / (min(ThinObjectScale, 1.0) * PixelAngleT(th));
+        float capProduct = 0.25 * capPx * capPx;             // d1 x d2 of a chord as long as the cap (and a tenth)
         float dEdge[8];
-        [unroll]
+        // The tangent plane's depth at a pixel is pn / (n . ray), and n . ray is linear across the screen: taken once, then stepped.
+        float pn = dot(pc, n);
+        float ray0 = pn / zc;
+        float2 rayStep = 2.0 * px * th * n.xy;
+        [loop]
         for (int k = 0; k < 8; k++)
         {
             float2 dir = (k < 4) ? float2((k == 0) ? 1.0 : ((k == 1) ? -1.0 : 0.0), (k == 2) ? 1.0 : ((k == 3) ? -1.0 : 0.0))
                                  : float2((k == 4 || k == 7) ? 1.0 : -1.0, (k == 4 || k == 6) ? 1.0 : -1.0);
             dEdge[k] = 1e4;
+            // The diagonals only when an axis found an edge: a pole at 45 degrees crosses x and y within 1.41 times its width, so on a
+            // surface with neither the diagonals find nothing either, and the middle of a wall or floor costs half.
+            if (k >= 4 && min(min(dEdge[0], dEdge[1]), min(dEdge[2], dEdge[3])) > 1e3)
+                continue;
             float lo = 0.0;                                    // last distance still on the object
-            [unroll]
-            for (int r = 0; r < 6; r++)
+            float rayD = dot(dir, rayStep);
+            // Past Object Thickness Cap a chord counts as the cap, so an edge farther out than 'far' cannot change what anything reads.
+            float far = capProduct / (((k & 1) == 0) ? 1.0 : min(dEdge[max(k - 1, 0)], reach)) * ((k < 4) ? 1.0 : 0.5);
+            [loop]
+            for (int r = 0; r < searchSteps; r++)
             {
+                if (lo >= far)
+                    break;
                 float dist = float(1 << r);
-                if (r < SilhouetteSearchSteps && dEdge[k] > 1e3)
+                float2 u = uvc + dir * dist * px;
+                float zt = pn / min(ray0 + rayD * dist, -1e-3);    // depth of the tangent plane there
+                float zs = GetLinearDepth((floor(u / px + 0.001) + 0.5) * px);
+                if (zs > max(zt, zc) + gapZ || zs < min(zt, zc) - gapZ)
                 {
-                    float2 u = uvc + dir * dist * px;
-                    float zt = dot(pc, n) / min(dot(ViewPos(u, 1.0), n), -1e-3);   // depth of the tangent plane there
-                    float zs = GetStabilizedLinearDepth((floor(u / px + 0.001) + 0.5) * px);
-                    if (zs > max(zt, zc) + gapZ || zs < min(zt, zc) - gapZ)
-                        dEdge[k] = dist;
-                    else
-                        lo = dist;
+                    dEdge[k] = dist;
+                    break;
                 }
+                lo = dist;
             }
             // Bisection between the last distance on the object and the first one past its edge, down to the first pixel past it
             // (the same measure as before, at every pixel instead of every power of two).
-            [unroll]
+            [loop]
             for (int b2 = 0; b2 < 4; b2++)
             {
-                if (dEdge[k] < 1e3 && dEdge[k] - lo > 1.5)
-                {
-                    float mid = floor(0.5 * (lo + dEdge[k]));
-                    float2 u = uvc + dir * mid * px;
-                    float zt = dot(pc, n) / min(dot(ViewPos(u, 1.0), n), -1e-3);
-                    float zs = GetStabilizedLinearDepth((floor(u / px + 0.001) + 0.5) * px);
-                    if (zs > max(zt, zc) + gapZ || zs < min(zt, zc) - gapZ)
-                        dEdge[k] = mid;
-                    else
-                        lo = mid;
-                }
+                if (dEdge[k] > 1e3 || dEdge[k] - lo <= 1.5)
+                    break;
+                float mid = floor(0.5 * (lo + dEdge[k]));
+                float2 u = uvc + dir * mid * px;
+                float zt = pn / min(ray0 + rayD * mid, -1e-3);
+                float zs = GetLinearDepth((floor(u / px + 0.001) + 0.5) * px);
+                if (zs > max(zt, zc) + gapZ || zs < min(zt, zc) - gapZ)
+                    dEdge[k] = mid;
+                else
+                    lo = mid;
             }
         }
-        float reach = float(int(1) << (clamp(SilhouetteSearchSteps, 1, 6) - 1));   // the last distance searched
         float cx = min(dEdge[0], reach) * min(dEdge[1], reach);
         float cy = min(dEdge[2], reach) * min(dEdge[3], reach);
         float cd = 2.0 * min(dEdge[4], reach) * min(dEdge[5], reach);              // diagonal steps are sqrt(2) pixels each
         float ce = 2.0 * min(dEdge[6], reach) * min(dEdge[7], reach);
-        thick = 2.0 * sqrt(min(min(cx, cy), min(cd, ce))) * PixelAngle() * zc;
+        thick = 2.0 * sqrt(min(min(cx, cy), min(cd, ce))) * PixelAngleT(th) * zc;
 
         // Last frame's estimate on the same surface (GeoPrev keeps the stored thickness in w).
-        float4 flT = tex2Dlod(sFlow0, float4(uv, 0, 0));
-        float2 uvT = HistoryUV(uv, flT.xy);
-        if (TemporalOn && CamStateAt(4).x < 0.5 && all(uvT > 0.0) && all(uvT < 1.0))
+        if (geoWas.z > 0.0 && geoWas.z < SkyDepthThreshold && geoWas.w > 0.0)
         {
-            float4 gT = tex2Dlod(sGeoPrev, float4(uvT, 0, 0));
-            float normalMatch = smoothstep(0.8, 0.95, dot(n, OctDecode(gT.xy)));
-            float wT = 0.7 * saturate(1.0 - abs(gT.z - zc) / (0.02 * zc)) * normalMatch;
-            if (gT.z < SkyDepthThreshold && gT.w > 0.0 && wT > 0.0)
-                thick = exp(lerp(log(max(thick, 1.0e-6)), log(max(gT.w, 1.0e-6)), wT));
+            float normalMatch = smoothstep(0.8, 0.95, dot(n, OctDecode(geoWas.xy)));
+            float wT = 0.7 * saturate(1.0 - abs(geoWas.z - zc) / (0.02 * zc)) * normalMatch;
+            if (wT > 0.0)
+                thick = exp(lerp(log(max(thick, 1.0e-6)), log(max(geoWas.w, 1.0e-6)), wT));
         }
     }
 
@@ -248,8 +324,8 @@ void PS_Prep(float4 pos : SV_Position, float2 uv : TexCoord, out float4 geoZ : S
         float3 sumD = float3(0, 0, 0);
         [unroll]
         for (int t = 0; t < 5; t++)
-            sumD += BackBufferWork(uvc + texel * OFFS[t]);
-        float3 avg = sumD / 5.0;
+            sumD += WorkToLight(BackBufferWork(uvc + texel * OFFS[t]));   // averaged as light
+        float3 avg = LightToWork(sumD / 5.0);
         if (ConvertTonemapper && PickupAfterConversion && !SignalIsHDR())
             avg = ConvertTone(avg);   // rays pick up the converted image
         float3 display = pow(max(avg, 1e-4), PreFilterGamma);
@@ -258,14 +334,24 @@ void PS_Prep(float4 pos : SV_Position, float2 uv : TexCoord, out float4 geoZ : S
         // Lit-surface and emitter weighting. The surface weight is continuous in the luminance (a saturating curve, half
         // weight at the threshold), so a small change in shading from wind, the camera or a moving character can never flip
         // a pixel between 'source' and 'not a source' (that cliff made grass tips glow and their bases go dark).
-        float surfaceWeight = rawLum / (rawLum + SurfaceBounceThreshold + 1.0e-4);
-        float emitterRange = max(EmitterThreshold / EmitterSensitivity, 0.01);
-        float emitterFactor = smoothstep(EmitterThreshold, EmitterThreshold + emitterRange * 0.5, rawLum);
-        float weight = lerp(surfaceWeight, surfaceWeight * EmitterBoost, emitterFactor);
+        float surfaceWeight = rawLum / (rawLum + ExposedBounceThreshold(tex2Dlod(sLum, float4(0.5, 0.5, 0, 0)).x) + 1.0e-4);
+        // Peak channel as well as luma, so a saturated neon or flame counts; and only what stands out from the scene.
+        float peak = max(display.r, max(display.g, display.b));
+        float metric = max(rawLum, 0.7 * peak);
+        float emitterFactor = EmitterFactor(metric) * EmitterContrast(peak, tex2Dlod(sLum, float4(0.5, 0.5, 0, 0)).x);
+        rawLum = lerp(rawLum, metric, emitterFactor);      // handed on in alpha: what the later emitter tests read
+        float lamp = lerp(1.0, EmitterBoost, emitterFactor * EmitterBrightnessInfluence);
+        float gain = 1.0;
         // HDR Light Pickup: bright sources keep (part of) the range the SDR image squeezed out of them.
         if (HDRPickupBoost > 0.0)
-            weight *= lerp(1.0, PickupExpansion(avg), HDRPickupBoost);
-        light = ClampLuminance(display, MaxSampleLuminance) * weight;
+            gain *= lerp(1.0, PickupExpansion(avg), HDRPickupBoost);
+        float3 seen = WorkToLight(display);
+        // The cap comes after every gain: it limits the light that is handed on, whatever made it bright. Before the gains, a boosted
+        // lamp left the cap behind by the whole boost.
+        // Where the picture is at the top of its range (a flame, a lamp) the true brightness is already lost, so the boost there is
+        // not compressed again: there the knee moves with it and knee(boost * L) becomes boost * knee(L). Elsewhere it is unchanged.
+        float nearClip = smoothstep(0.75, 0.95, peak);
+        light = SoftKnee(EmitterColor(seen, emitterFactor) * (gain * lamp), MaxSampleLuminance * lerp(1.0, lamp, nearClip)) * surfaceWeight;
 
         // Relit pickup. Where last frame's GI is known for this surface, the light it hands on is built from what this effect
         // knows instead of from the game's baked lighting: reflectance (the pixel's hue and its detail relative to the plane-local
@@ -278,32 +364,34 @@ void PS_Prep(float4 pos : SV_Position, float2 uv : TexCoord, out float4 geoZ : S
             float2 uvR = HistoryUV(uvc, flR.xy);
             if (all(uvR > 0.0) && all(uvR < 1.0))
             {
-                float4 gpR = tex2Dlod(sTA, float4(uvR, 0, 0));
+                float4 gpR = tex2Dlod(sHist, float4(uvR, 0, 0));
                 float wR = saturate(1.0 - RelDepth(gpR.a, zc) / 0.1) * exp(-max(flR.z - 0.01, 0.0) * MotionRejection);
                 if (wR > 1.0e-3 && !IsBad(gpR.rgb))
                 {
-                    float3 tint = display / max(rawLum, 1.0e-4);            // hue of the surface at unit luminance
                     float reflectance;
                     // Plane-local average of the image luminance (depth-weighted ring), to take the baked lighting out.
                     static const float2 RING[8] = { float2(1, 0), float2(-1, 0), float2(0, 1), float2(0, -1),
                                                     float2(0.7071, 0.7071), float2(-0.7071, 0.7071), float2(0.7071, -0.7071), float2(-0.7071, -0.7071) };
-                    float lumC = tex2Dlod(sLuma, float4(uvc, 0, 0)).r;
+                    // Reflectance detail is a ratio of light, not of encoded values (those flatten it by the display gamma).
+                    float lumC = LumToLight(tex2Dlod(sLuma, float4(uvc, 0, 0)).r);
                     float sumL = lumC;
                     float sumW = 1.0;
                     [unroll]
                     for (int q = 0; q < 8; q++)
                     {
                         float2 uq = clamp(uvc + RING[q] * (RelitDetailRadius * RC_DIV) * px, px, 1.0 - px);
-                        float wq = exp(-RelDepth(GetLinearDepth(uq), zc) * 12.0);
-                        sumL += tex2Dlod(sLuma, float4(uq, 0, 0)).r * wq;
+                        // Same surface = near the fitted plane at that spot (a grazing floor's depth runs away from the centre's).
+                        float zq = (cov > 0.5) ? rcp(max(z0 + dot(float2(a, b), (uq - uv) / px), 1.0e-6)) : zc;
+                        float wq = exp(-RelDepth(GetLinearDepth(uq), zq) * 12.0);
+                        sumL += LumToLight(tex2Dlod(sLuma, float4(uq, 0, 0)).r) * wq;
                         sumW += wq;
                     }
-                    float detail = lerp(1.0, clamp(lumC / max(sumL / sumW, 1.0e-3), 0.25, 2.5), RelitDetail);
-                    reflectance = clamp(RelitReflectance * detail, 0.02, 1.0);
+                    float detail = lerp(1.0, clamp(lumC / max(sumL / sumW, 1.0e-4), 0.25, 2.5), RelitDetail);
+                    reflectance = clamp(RelitReflectance * detail, 0.02, 0.9);   // below 1, or two relit walls never settle
 
-                    float3 E = Clean(tex2Dlod(sTALin, float4(uvR, 0, 0)).rgb);
-                    tint = SurfaceChroma(display, rawLum, E, reflectance);   // the GI's own colour divided out (no compounding)
-                    float3 relit = ClampLuminance(tint * reflectance * E, MaxSampleLuminance);
+                    float3 E = PhysicalGI(Clean(tex2Dlod(sHistLin, float4(uvR, 0, 0)).rgb));
+                    float3 tint = SurfaceChroma(seen, dot(seen, LUMA), E, reflectance);   // the GI's own colour divided out (no compounding)
+                    float3 relit = SoftKnee(tint * reflectance * E, MaxSampleLuminance);
 
                     float keep = max(emitterFactor, smoothstep(0.25, 0.7, rawLum) * RelitKeepBright);
                     light = lerp(light, relit, RelitBias * (1.0 - keep) * wR);
@@ -311,6 +399,9 @@ void PS_Prep(float4 pos : SV_Position, float2 uv : TexCoord, out float4 geoZ : S
             }
         }
     }
+
+    else
+        rawLum = pow(max(tex2Dlod(sLuma, float4(uvc, 0, 0)).r, 1e-4), PreFilterGamma);   // the Occlusion's emitter test reads it
 
     // (Multibounce is added where a ray of a longer cascade lands: see MultibounceLight.)
     if (zc >= SkyDepthThreshold)
@@ -337,13 +428,30 @@ float4 PS_MBMap(float4 pos : SV_Position, float2 uv : TexCoord) : SV_Target
     float2 uvH = HistoryUV(uv, fl.xy);
     if (any(uvH <= 0.0) || any(uvH >= 1.0))
         return float4(0, 0, 0, 0);
-    float zH = tex2Dlod(sTA, float4(uvH, 0, 0)).a;
-    float w = saturate(1.0 - RelDepth(zH, zc) / 0.1);
-    if (w <= 1.0e-4)
-        return float4(0, 0, 0, 0);
+    // Last frame's accumulated GI gathered at two ranges, like two rough cascades: the centre and four near taps at the map's own
+    // texel size, four far taps two mips wider. Each tap keeps only the surface at this depth, so the light stays on its side of an
+    // edge; rgb and weight are summed together (premultiplied), so colour and energy survive the gaps and the later mips.
+    static const float2 OFF[9] = { float2(0, 0), float2(1, 0), float2(-1, 0), float2(0, 1), float2(0, -1),
+                            float2(3, 3), float2(-3, 3), float2(3, -3), float2(-3, -3) };
+    const float lodNear = log2(float(CRCGI_SECONDARY_DIVISOR));
+    float2 texel = 1.0 / float2(SEC_W, SEC_H);
+    float3 sum = float3(0, 0, 0);
+    float ws = 0.0;
+    [unroll]
+    for (int k = 0; k < 9; k++)
+    {
+        bool wide = k > 4;
+        float2 uvT = uvH + OFF[k] * texel;
+        float lodT = wide ? min(lodNear + 2.0, 4.0) : lodNear;
+        float zT = tex2Dlod(sHist, float4(uvT, 0, 0)).a;
+        float w = ((k == 0) ? 0.32 : (wide ? 0.07 : 0.10)) * saturate(1.0 - RelDepth(zT, zc) / (wide ? 0.25 : 0.1));
+        if (any(uvT <= 0.0) || any(uvT >= 1.0))
+            w = 0.0;
+        sum += Clean(tex2Dlod(sHistLin, float4(uvT, 0, lodT)).rgb) * w;
+        ws += w;
+    }
     float conf = exp(-max(fl.z - 0.01, 0.0) * MotionRejection);
-    float3 g = Clean(tex2Dlod(sTALin, float4(uvH, 0, 0)).rgb);   // last frame's accumulated GI, unblurred and unshaped
-    return float4(g * (w * conf), w);
+    return float4(sum * conf, ws);
 }
 #endif
 

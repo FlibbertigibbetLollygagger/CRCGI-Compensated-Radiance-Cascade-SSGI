@@ -80,9 +80,12 @@ def insert_probe_sharing(text):
     prep = PROBE_PREP.replace('groupshared ProbeInfo SharedProbe[16];\n', '').replace('static uint LocalProbeSlot = 0;\n', '')
     text = replace_once(text, '#define CRCGI_DEFINE_MERGE(', prep + '\n#define CRCGI_DEFINE_MERGE(')
     start = text.index('    int2 i0, maxProbe;', text.index('#define CRCGI_DEFINE_MERGE('))
-    end = text.index('    float4 acc =', start)
+    end = text.index('    float fill =', start)
     old = text[start:end]
-    shared = '''    int2 pIdx[4];
+    shared = '''    int2 i0, maxProbe;
+    float2 f;
+    ParentGrid(level, p.probe, i0, f, maxProbe);
+    int2 pIdx[4];
     float3 pT[4];
     float3 pB[4];
     float3 pN[4];
@@ -110,7 +113,7 @@ def insert_probe_sharing(text):
                    '#if CRCGI_SHARE_PROBE_DATA\n' + macro('CRCGI_PARENT_FRAMES', shared)
                    + '#else\n' + macro('CRCGI_PARENT_FRAMES', old.replace('[unroll]', 'CRCGI_MERGE_LOOP')) + '#endif\n')
     text = text[:start] + '    CRCGI_PARENT_FRAMES \\\n' + text[end:]
-    end = text.index('\nfloat4 CarryParent(', start)
+    end = text.index('\nfloat4 MergeInterval(', start)
     text = text[:start] + text[start:end].replace('[unroll]', 'CRCGI_MERGE_LOOP') + text[end:]
     return replace_once(text, '#define CRCGI_DEFINE_MERGE(', definitions + '\n#define CRCGI_DEFINE_MERGE(')
 
@@ -129,7 +132,7 @@ def shared_cascade_kernel(level, fallback):
     PrepareProbeTile(1, id.xy, local.xy);
 #endif
     uint w, h;''')
-    lanes = '((CRCGI_BASE_TILE == 2) ? 64 : 128)' if level == 2 else '128'
+    lanes = '64' if level == 2 else '128'
     signature = f'void CS_Cascade{level}(uint3 id : SV_DispatchThreadID)'
     fallback = replace_once(fallback, signature, f'{signature[:-1]}, uint gi : SV_GroupIndex)')
     fallback = replace_once(fallback, '    uint w, h;', f'''#if CRCGI_SHARE_PROBE_DATA
@@ -138,7 +141,7 @@ def shared_cascade_kernel(level, fallback):
     GroupMemoryBarrierWithGroupSync();
 #endif
     uint w, h;''')
-    return f'''#if CRCGI_SHARE_PROBE_DATA && (CRCGI_BASE_TILE * {1 << level} <= 32)
+    return f'''#if CRCGI_SHARE_PROBE_DATA && ({2 << level} <= 32)
 [numthreads({lanes}, 1, 1)]
 void CS_Cascade{level}(uint3 group : SV_GroupID, uint gi : SV_GroupIndex)
 {{

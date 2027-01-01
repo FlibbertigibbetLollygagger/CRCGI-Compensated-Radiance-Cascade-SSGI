@@ -86,7 +86,7 @@ uniform float OutputExposure <
     ui_label = "Output Exposure (EV)";
     ui_tooltip = "Stops added to the scene light before the Output Tonemapper, on top of Match Mid-Grey. A taste control for the overall "
                  "brightness of the converted image. Only used while Convert Tonemapper is on.";
-> = -0.15;
+> = 0.0;
 
 uniform float OutputContrast <
     ui_category = "Tonemapper Conversion"; ui_category_closed = true;
@@ -94,7 +94,7 @@ uniform float OutputContrast <
     ui_label = "Output Contrast";
     ui_tooltip = "Contrast around mid grey before the Output Tonemapper: above 1 darks get darker and brights brighter, below 1 the "
                  "opposite. Mid grey stays where it is. 1 = off. Only used while Convert Tonemapper is on.";
-> = 1.05;
+> = 1.0;
 
 uniform float OutputSaturation <
     ui_category = "Tonemapper Conversion"; ui_category_closed = true;
@@ -219,13 +219,27 @@ uniform float HDRPaperWhite <
                  "wrong value shifts all of them.";
 > = 80.0;
 
+uniform float LightResponse <
+    ui_category = "HDR & Color Range"; ui_category_closed = true;
+    ui_type = "slider"; ui_min = 0.0; ui_max = 2.0; ui_step = 0.01;
+    ui_label = "Added Light Response";
+    ui_tooltip = "How the added light meets the brightness a pixel already has. The game's picture went through a tone curve that gets flatter "
+                 "toward white, so the same light lifts a dark wall far more than a bright one. This sets how strongly that is followed: the light counts "
+                 "by (the room left below white) to the power of this value.\n"
+                 "0 = a plain sum in linear light: bright walls and the surroundings of lamps clip to white. 1 = the curve of film, bright parts "
+                 "keep their detail and colour. 2 = the curve of a Reinhard tonemapper, softer still. Dark places hardly change.\n"
+                 "Raise it if places near lamps turn white, or if a longer Cascade Reach or a higher GI Intensity blows the picture out. White is paper white in SDR and HDR Peak "
+                 "Brightness in HDR. From 1 up it replaces Highlight Rolloff, which limits a plain sum. With Convert Tonemapper on it "
+                 "works on the converted picture; the Input and Output Tonemapper settings do not change it.";
+> = 1.0;
+
 uniform float HDRPeakNits <
     ui_category = "HDR & Color Range"; ui_category_closed = true;
     ui_type = "slider"; ui_min = 400.0; ui_max = 10000.0; ui_step = 10.0;
     ui_label = "HDR Peak Brightness (nits)";
     ui_tooltip = "HDR only. The game's peak brightness setting, in nits. Highlight Rolloff lets the added light approach this instead of "
                  "paper white. Too low clips the added light early.";
-> = 809.0;
+> = 400.0;
 
 uniform float HDRPickupBoost <
     ui_category = "HDR & Color Range"; ui_category_closed = true;
@@ -237,7 +251,7 @@ uniform float HDRPickupBoost <
                  "change. HDR Pickup Range is the ceiling.\n"
                  "In SDR the brightening follows the Input Tonemapper (set it to the game's curve, it is used even while Convert "
                  "Tonemapper is off). In HDR output the real range above paper white is used instead. "
-                 "See Debug View > Emitters.";
+                 "See Shader View > Emitters.";
 > = 0.0;
 
 uniform float HDRPickupRange <

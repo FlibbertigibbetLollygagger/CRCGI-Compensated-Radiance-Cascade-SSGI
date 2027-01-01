@@ -47,7 +47,7 @@ void SkyStateCalc(out float4 skyOut)
 // The two 1x1 states, in two passes: the sky tint reads this frame's tonemapper state (through ConvertTone when Convert
 // Tonemapper and Pickup After Conversion are on), so it must not be written in the same pass. The compute build has no pass of its
 // own for it: the screen statistics work it out (CS_LumStats, see TMState). (One combined pass sampled
-// CRCGIV40_TM while rendering to it: error X3020, and on D3D11 the read was unbound.)
+// CRCGIV50_TM while rendering to it: error X3020, and on D3D11 the read was unbound.)
 // z = unused (0), w = display / scene ratio of mid grey on the Input Tonemapper (normalises the HDR Light Pickup).
 float4 PS_TM(float4 pos : SV_Position, float2 uv : TexCoord) : SV_Target
 {

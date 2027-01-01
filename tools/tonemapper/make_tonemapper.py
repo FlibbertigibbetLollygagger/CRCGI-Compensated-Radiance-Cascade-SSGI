@@ -120,7 +120,7 @@ def main():
           '    pass Apply { VertexShader = PostProcessVS; PixelShader = PS_TMApply; }\n'
           '}\n']
     text = ''.join(fx)
-    text = re.sub(r'\bCRCGIV40_', 'CRCGITM_', text)
+    text = re.sub(r'\bCRCGIV50_', 'CRCGITM_', text)
     text = re.sub(r'\n{3,}', '\n\n', text)
     if re.search(r'\bGI\b', ''.join(re.findall(r'ui_tooltip = "[^"]*"', text))):
         fail('a tooltip still speaks of the GI')

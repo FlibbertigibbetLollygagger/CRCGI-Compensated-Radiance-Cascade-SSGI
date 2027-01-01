@@ -2,7 +2,7 @@
 // Screen statistics, from a 16 x 9 grid of the geometry, once per frame:
 //  x = the log-average brightness of the surfaces in view (the pick-up buffer's alpha = display luminance), the reference of the Dark
 //      Area Threshold: 'dark' means dark compared to the rest of the screen;
-//  y = the depth range over the whole grid: none on a flat picture (SceneHasDepth);
+//  y = 0 on a flat picture (no depth range over the whole grid, SceneHasDepth), else 1;
 //  z = the median depth of the surfaces in view, found between 0.0025 and 0.04 (1 = farther), for the automatic depth tolerances.
 //  w = the depth polarity: how much farther the top rows are than the bottom rows (negative on a picture whose depth is upside down),
 //      plus 2 when a fifth of the grid or more reads depth 0 (a reversed depth buffer). The add-ons read it back for their depth check.
@@ -71,7 +71,8 @@ float4 PS_LumStats(float4 pos : SV_Position, float2 uv : TexCoord) : SV_Target
             zMax = max(zMax, z);
             if (z < SkyDepthThreshold)
             {
-                sum += log(tex2Dlod(sRad, float4(su, 0, 0)).a + 0.002);
+                float lumLog = log(tex2Dlod(sRad, float4(su, 0, 0)).a + 0.002);
+                sum += lumLog;
                 cnt += 1.0;
                 float b4;
                 below += SceneDepthBelow(z, b4);
@@ -80,6 +81,6 @@ float4 PS_LumStats(float4 pos : SV_Position, float2 uv : TexCoord) : SV_Target
         }
     }
     float l = (cnt > 0.5) ? exp(sum / cnt) - 0.002 : 0.1;
-    return float4(max(l, 0.002), max(zMax - zMin, 0.0), SceneMedianDepth(below, below4, cnt), DepthPolarity(zTop, zBottom, nZero));
+    return float4(max(l, 0.002), (zMax - zMin > 1.0e-4) ? 1.0 : 0.0, SceneMedianDepth(below, below4, cnt), DepthPolarity(zTop, zBottom, nZero));
 }
 

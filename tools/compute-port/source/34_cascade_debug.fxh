@@ -11,6 +11,12 @@ float4 FetchCAny(int level, int2 texel)
     if (level == 2) return tex2Dlod(sC2, uv4);
     if (level == 3) return tex2Dlod(sC3, uv4);
     if (level == 4) return tex2Dlod(sC4, uv4);
+#if CRCGI_CASCADES >= 7
+    if (level == 6) return tex2Dlod(sC6, uv4);
+#endif
+#if CRCGI_CASCADES >= 8
+    if (level == 7) return tex2Dlod(sC7, uv4);
+#endif
     return tex2Dlod(sC5, uv4);
 }
 
@@ -50,8 +56,6 @@ float4 DebugCascade(int level, float2 tc)
     cnt = max(cnt, 1e-6);
     rad /= cnt;
     vis /= cnt;
-    float cov = 1.0 - vis;
-    float3 shown = (CascadeDebugMode == 0) ? rad : float3(cov, cov, cov) / max(DebugGain, 0.001);
-    return float4(shown, vis);
+    return float4(rad, vis);                 // Hit Coverage is shown from the alpha
 }
 

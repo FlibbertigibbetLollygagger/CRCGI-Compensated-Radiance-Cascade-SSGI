@@ -7,6 +7,10 @@
 // picture has no jitter); the result is held within 1 pixel.
 float3 CamJitterResidual(float2 g, float4 s)
 {
+    float2 n;
+    float across;
+    g = CamPoint(g, s, n, across);
+    s.z *= across;                                  // an edge can have moved along itself: corners only
     float2 r = s.xy * 0.5 / ReShade::PixelSize - tex2Dlod(sFlow0, float4(g, 0, 0)).xy;
     return float3(r, (s.z > 0.0 && all(abs(r) < 1.5)) ? s.z : 0.0);
 }
@@ -15,85 +19,6 @@ float CamJitterRobustWeight(float3 r, float2 m)
 {
     float2 d = r.xy - m;
     return r.z / (1.0 + dot(d, d) / 0.5625);
-}
-
-// The same shift of the DEPTH buffer (DepthJitter). An upscaler jitters the depth it hands over too, and the geometry the GI builds from
-// it (normals, thickness, contact occlusion) shimmers with it. Last frame's depth is on the GeoPrev lattice (a plane fitted over each
-// texel's window, evaluated at the texel centre, so it has no phase of its own). Around the lattice point where this grid point was
-// (uv - round(flow)), a patch of 5 lattice points is matched against this frame's inverse depth 1 pixel apart (a 3 x 3 search); the
-// quadratic through the nine costs gives the sub-pixel shift. Only depth that varies counts: a point's weight is the smaller of the
-// cost's curvatures along x and y, times how far the two axes are independent (a single slope cannot tell the shift along itself), times
-// how well the patch fits. Flat walls and sky have none. The result has the shape of CamJitterResidual (shift in full-resolution
-// pixels, weight), so the same two-pass robust mean reduces it. GeoPrev holds half precision: only clear relief counts.
-float CamDepthPatchCost(float2 uvC, float2 o, float wn[5], float z0)
-{
-    static const float2 P5[5] = { float2(0, 0), float2(1, 0), float2(-1, 0), float2(0, 1), float2(0, -1) };
-    float c = 0.0;
-    [unroll]
-    for (int k = 0; k < 5; k++)
-    {
-        float z = GetLinearDepth(uvC + P5[k] / RC_SIZE + o * ReShade::PixelSize);
-        if (z >= SkyDepthThreshold)
-            return 1.0e9;
-        float d = rcp(max(z, 1.0e-4)) * z0 - wn[k];
-        c += d * d;
-    }
-    return c;
-}
-
-float3 CamDepthJitterResidual(float2 g)
-{
-    static const float2 P5[5] = { float2(0, 0), float2(1, 0), float2(-1, 0), float2(0, 1), float2(0, -1) };
-    float2 px = ReShade::PixelSize;
-    float2 fr = round(tex2Dlod(sFlow0, float4(g, 0, 0)).xy);
-    float2 uvL = (floor((g - fr * px) * RC_SIZE) + 0.5) / RC_SIZE;      // last frame's lattice point under this grid point
-    if (any(uvL < 0.02) || any(uvL > 0.98))
-        return float3(0, 0, 0);
-    float wn[5];
-    float z0 = 1.0;
-    float relief = 0.0;
-    [unroll]
-    for (int k = 0; k < 5; k++)
-    {
-        float zp = tex2Dlod(sGeoPrev, float4(uvL + P5[k] / RC_SIZE, 0, 0)).z;
-        if (!(zp < SkyDepthThreshold))
-            return float3(0, 0, 0);
-        zp = max(zp, 1.0e-4);
-        if (k == 0)
-            z0 = zp;
-        wn[k] = rcp(zp) * z0;                                            // inverse depth relative to the centre's
-        relief = max(relief, abs(wn[k] - 1.0));
-    }
-    if (relief < 1.5e-3)
-        return float3(0, 0, 0);                                          // flat: nothing to measure, and nothing more to read
-    float2 uvC = uvL + fr * px;                                          // where that lattice point is now, on a whole pixel
-    float C[9];
-    float cmax = 0.0;
-    [unroll]
-    for (int i = 0; i < 9; i++)
-    {
-        C[i] = CamDepthPatchCost(uvC, float2(float(i % 3 - 1), float(i / 3 - 1)), wn, z0);
-        cmax = max(cmax, C[i]);
-    }
-    if (cmax >= 1.0e8)
-        return float3(0, 0, 0);                                          // sky inside the search
-    float colM = C[0] + C[3] + C[6], col0 = C[1] + C[4] + C[7], colP = C[2] + C[5] + C[8];
-    float rowM = C[0] + C[1] + C[2], row0 = C[3] + C[4] + C[5], rowP = C[6] + C[7] + C[8];
-    float cxx = (colP + colM - 2.0 * col0) / 6.0, cyy = (rowP + rowM - 2.0 * row0) / 6.0;
-    float cxy = (C[8] + C[0] - C[2] - C[6]) / 4.0;
-    float bx = (colP - colM) / 6.0, by = (rowP - rowM) / 6.0;
-    float2 curvZ = float2(2.0 * cxx, 2.0 * cyy);
-    float det = curvZ.x * curvZ.y - cxy * cxy;
-    if (!(curvZ.x > 0.0 && curvZ.y > 0.0 && det > 0.0))
-        return float3(0, 0, 0);
-    float2 e = -float2(curvZ.y * bx - cxy * by, curvZ.x * by - cxy * bx) / det;   // the minimum of the quadratic
-    if (any(abs(e) > 1.0))
-        return float3(0, 0, 0);                                          // outside the 3 x 3 search
-    float cmin = max((colM + col0 + colP) / 9.0 - (2.0 / 3.0) * (cxx + cyy) + 0.5 * (bx * e.x + by * e.y), 0.0);   // the quadratic's value at its minimum
-    float detail = saturate(min(curvZ.x, curvZ.y) / 1.0e-4);
-    float apert = saturate(4.0 * det / (curvZ.x * curvZ.y));
-    float good = saturate(1.0 - cmin / max(0.5 * (curvZ.x + curvZ.y), 1.0e-12));
-    return float3(e, detail * apert * good);
 }
 
 // A weighted mean of residuals (xyz = sum of weight * shift, sum of weight) as a shift: nothing below 2 weight, a deadzone of 0.04
@@ -107,11 +32,35 @@ float2 CamJitterShift(float3 m)
     return clamp(j, -1.0, 1.0) * smoothstep(2.0, 12.0, m.z);
 }
 
-// Texel 5: xy = the colour's shift (HistoryUV subtracts it), zw = the depth's, with the sign flipped: GetStabilizedLinearDepth
-// subtracts it, so the depth is read where last frame's samples saw the same surface.
-float4 CamJitterExport(float3 mc, float3 md)
+// The camera's speed and mean motion, from the same points: a flat wall shows no motion however fast the camera turns, so a point counts
+// by how well its motion is known (CamSamples). The motion search's own whole steps are kept where they agree with the point, so the
+// TAA jitter of a still camera is not taken for a movement. xy = motion x weight (full-resolution pixels), z = its length x weight, w = weight.
+float4 CamSpeedPoint(float2 g, float4 s)
 {
-    return float4(CamJitterShift(mc), -CamJitterShift(md));
+    float2 n;
+    float across;
+    g = CamPoint(g, s, n, across);
+    float2 m = s.xy * 0.5 / ReShade::PixelSize;
+    float2 f = tex2Dlod(sFlow0, float4(g, 0, 0)).xy;
+    m = (length(m - f) < 1.5) ? f : m;
+    return float4(m, length(m), 1.0) * (s.z * across);
+}
+
+// Texel 4 (x = camera cut, y = speed in percent of the screen height per frame, zw = mean motion). The plain mean of the cut test's
+// grid counts as 0.05 of a point: it only decides where the picture has nothing distinctive.
+float4 CamSpeedExport(float4 sum, bool cut, float speed, float2 camFlow)
+{
+    float percent = 100.0 / float(BUFFER_HEIGHT);
+    sum += float4(camFlow, speed / percent, 1.0) * 0.05;
+    return float4(cut ? 1.0 : 0.0, sum.z / sum.w * percent, sum.xy / sum.w);
+}
+
+// Texel 5: xy = the colour's shift (HistoryUV subtracts it). zw are unused (0). The depth buffer's own jitter is not measured globally:
+// the geometry reads the depth as it is, and what shimmers is handled where it shows (the plane-fitted normal in Prep, the depth
+// bracket of the temporal accumulation).
+float4 CamJitterExport(float3 mc)
+{
+    return float4(CamJitterShift(mc), 0.0, 0.0);
 }
 
 // Texel i of CamState: 0 = the estimate (from CamUpdate), 1-3 = the camera motion. It can be used when the fit rests on at least
@@ -131,7 +80,7 @@ float4 CamExport(int i, float4 est, float th[9], float v[CAM_SUMS])
 
 // The fit in one pixel: the 144 grid points summed in a loop, a plain fit then an outlier-resistant one. The compute build runs it
 // as one 16 x 9 thread group instead (each thread one grid point, the sums added up in group-shared memory), much faster. Each of
-// the four texels repeats the whole fit here; the fifth holds the camera cut and speed, the sixth the frame's sub-pixel shifts (colour and depth). The
+// the four texels repeats the whole fit here; the fifth holds the camera cut and speed, the sixth the frame's sub-pixel shift of the colour. The
 // fit (and its 9 x 9 solve) runs only while something reads it (CamNeeded); the cut, the speed and the shift always.
 float4 PS_CamMotion(float4 pos : SV_Position, float2 uv : TexCoord) : SV_Target
 {
@@ -140,21 +89,17 @@ float4 PS_CamMotion(float4 pos : SV_Position, float2 uv : TexCoord) : SV_Target
     int texel = int(pos.x);
     if (texel == 5)
     {
-        // The frame's sub-pixel shift of the colour (CamJitterResidual) and of the depth (CamDepthJitterResidual): a weighted mean,
-        // then the outlier-resistant one around it, each.
-        float3 m0 = float3(0, 0, 0), d0 = float3(0, 0, 0);
+        // The frame's sub-pixel shift of the colour (CamJitterResidual): a weighted mean, then the outlier-resistant one around it.
+        float3 m0 = float3(0, 0, 0);
         [loop]
         for (int k0 = 0; k0 < CAM_GRID_W * CAM_GRID_H; k0++)
         {
             float2 g = (float2(float(k0 % CAM_GRID_W), float(k0 / CAM_GRID_W)) + 0.5) / float2(CAM_GRID_W, CAM_GRID_H);
             float3 r = CamJitterResidual(g, tex2Dlod(sCamSamples, float4(g, 0, 0)));
             m0 += float3(r.xy * r.z, r.z);
-            float3 rd = CamDepthJitterResidual(g);
-            d0 += float3(rd.xy * rd.z, rd.z);
         }
         float2 mean0 = m0.xy / max(m0.z, 1.0e-6);
-        float2 dmean0 = d0.xy / max(d0.z, 1.0e-6);
-        float3 m1 = float3(0, 0, 0), d1 = float3(0, 0, 0);
+        float3 m1 = float3(0, 0, 0);
         [loop]
         for (int k1 = 0; k1 < CAM_GRID_W * CAM_GRID_H; k1++)
         {
@@ -162,17 +107,23 @@ float4 PS_CamMotion(float4 pos : SV_Position, float2 uv : TexCoord) : SV_Target
             float3 r = CamJitterResidual(g, tex2Dlod(sCamSamples, float4(g, 0, 0)));
             float w = CamJitterRobustWeight(r, mean0);
             m1 += float3(r.xy * w, w);
-            float3 rd = CamDepthJitterResidual(g);
-            float wd = CamJitterRobustWeight(rd, dmean0);
-            d1 += float3(rd.xy * wd, wd);
         }
-        return CamJitterExport(m1, d1);
+        return CamJitterExport(m1);
     }
     float speed;
     float2 camFlow;
     bool cut = CanvasCameraCut(speed, camFlow);
     if (texel == 4)
-        return float4(cut ? 1.0 : 0.0, speed, camFlow);   // the camera this frame (cut, speed, mean motion)
+    {
+        float4 sum = float4(0, 0, 0, 0);
+        [loop]
+        for (int k2 = 0; k2 < CAM_GRID_W * CAM_GRID_H; k2++)
+        {
+            float2 g = (float2(float(k2 % CAM_GRID_W), float(k2 / CAM_GRID_W)) + 0.5) / float2(CAM_GRID_W, CAM_GRID_H);
+            sum += CamSpeedPoint(g, tex2Dlod(sCamSamples, float4(g, 0, 0)));
+        }
+        return CamSpeedExport(sum, cut, speed, camFlow);
+    }
     float t, P, tS;
     float4 st;
     bool fresh;

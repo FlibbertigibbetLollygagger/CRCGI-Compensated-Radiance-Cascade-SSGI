@@ -17,6 +17,7 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, '..', 'compute-port'))
 from fxsource import Conditions, IDENT, function_spans, line_of, load_source, parse_uniforms   # noqa: E402
+from pixel_camera import split_camera_fit   # noqa: E402
 
 REPO = os.path.normpath(os.path.join(HERE, '..', '..'))
 
@@ -109,6 +110,24 @@ def trimmed_prep(src):
 
 
 CTAO_CODE = r"""
+// The picture's average brightness, for the emitter test (CRCGI's screen statistics, without the rest).
+float4 PS_CTAOStats(float4 pos : SV_Position, float2 uv : TexCoord) : SV_Target
+{
+    if (!ContactOn()) discard;
+    float sum = 0.0, n = 0.0;
+    [loop]
+    for (int k = 0; k < 144; k++)
+    {
+        float2 u = (float2(float(k % 16), float(k / 16)) + 0.5) / float2(16.0, 9.0);
+        if (tex2Dlod(sGeoN, float4(u, 0, 0)).z < SkyDepthThreshold)
+        {
+            float l = log(tex2Dlod(sLuma, float4(u, 0, 0)).r + 0.002);
+            sum += l;
+            n += 1.0;
+        }
+    }
+    return float4(max((n > 0.5) ? exp(sum / n) - 0.002 : 0.1, 0.002), 1.0, 1.0, 0.0);
+}
 // ----------------------------------------------------------------------------
 // CTAO: last frame's textures. CRCGI's add-on swaps each pair; a plain effect copies them, after everything that reads them.
 // ----------------------------------------------------------------------------
@@ -171,7 +190,7 @@ float4 PS_CTAO(float4 pos : SV_Position, float2 uv : TexCoord) : SV_Target
 
 CTAO_IMAGE = r"""
 uniform float ImageDarkening <
-    ui_category = "Occlusion"; ui_category_closed = true;
+    ui_category = "CTAO"; ui_category_closed = true;
     ui_type = "slider"; ui_min = 0.0; ui_max = 1.0; ui_step = 0.01;
     ui_label = "Image Darkening";
     ui_tooltip = "How much of the Occlusion reaches the picture. CRCGI darkens the game's image by 65 % of its Occlusion and lets its GI "
@@ -199,14 +218,14 @@ uniform int CTAODebugView <
 KEEP = set("""
 FieldOfView AutoFOV AutoFOVResponse AutoFOVStrictness SkyDepthThreshold HDRInputMode HDRPaperWhite
 OcclusionDistanceCutoff OcclusionDistanceFadeWidth OcclusionAmount SkyOcclusionTolerance BitmaskSlices BitmaskSteps BroadSteps ContactRadiusTexels
-BitmaskStepPower BitmaskThickness OcclusionPenumbra OcclusionSurroundTexels BroadRangeTexels BroadStrength ContactBiasTexels
+BitmaskStepPower BitmaskThickness OcclusionPenumbra OcclusionSurroundTexels BroadRangeTexels BroadStrength ContactBiasTexels EmitterThreshold EmitterOcclusionInfluence
 TemporalOn MotionRejection OcclusionTemporalFrames OcclusionBlur OcclusionDepthSharpness
 DepthTolScaling DepthTolReference SilhouetteSearchSteps SilhouetteDepthGap ObjectThickness SilhouetteAngle
 """.split())
 BASIC = set('FieldOfView AutoFOV SkyDepthThreshold OcclusionAmount OcclusionPenumbra OcclusionDistanceCutoff ImageDarkening '
             'CTAODebugView TemporalOn'.split())
-ROOT_PASSES = ['PS_Luma', 'PS_Flow3', 'PS_Flow2', 'PS_Flow1', 'PS_Flow0', 'PS_CamSamples', 'PS_CamMotion', 'PS_Prep',
-               'PS_GeoFull', 'PS_Contact',
+ROOT_PASSES = ['PS_Luma', 'PS_Flow3', 'PS_Flow2', 'PS_Flow1', 'PS_Flow0', 'PS_CamSamples', 'PS_CamSums0', 'PS_CamSums1', 'PS_CamMotion', 'PS_Prep',
+               'PS_GeoFull', 'PS_CTAOStats', 'PS_ContactTiles', 'PS_ContactFlat', 'PS_Contact',
                'PS_ContactTemporal', 'PS_ContactBH', 'PS_ContactBV']
 
 
@@ -214,10 +233,13 @@ ROOT_PASSES = ['PS_Luma', 'PS_Flow3', 'PS_Flow2', 'PS_Flow1', 'PS_Flow0', 'PS_Ca
 TOOLTIP_EDITS = [
     ('FieldOfView', 'Positions, normals and the paths rays take are rebuilt from depth with it.',
      'Positions and normals are rebuilt from depth with it, and every reach and thickness of the Occlusion follows from them.'),
-    ('AutoFOV', 'See Debug View > Field of View Estimate.', 'Check the result in Debug View > Normals.'),
+    ('FieldOfView', 'Shader View > Normals', 'Debug View > Normals'),
+    ('OcclusionAmount', 'CTAO View > Occlusion', 'Debug View > Occlusion'),
+    ('ContactBiasTexels', 'CTAO View > Occlusion', 'Debug View > Occlusion'),
+    ('AutoFOV', 'See Shader View > Field of View Estimate.', 'Check the result in Debug View > Normals.'),
     ('SkyDepthThreshold', 'Pixels at or beyond it get no GI, give no bounce, and rays pass through them.',
      'Pixels at or beyond it get no occlusion and never cast any.'),
-    ('SkyDepthThreshold', 'Debug View > Linear Depth', 'Debug View > Depth'),
+    ('SkyDepthThreshold', 'Shader View > Linear Depth', 'Debug View > Depth'),
     ('SkyDepthThreshold', 'is treated as sky and gets no GI.', 'is treated as sky and gets no occlusion.'),
     ('SkyDepthThreshold', 'the sky edge gets lit.', 'the edge of the sky gets darkened.'),
     ('HDRInputMode', 'the GI is added there and it is encoded again, so highlights keep their range. The Tonemapper Conversion '
@@ -228,7 +250,7 @@ TOOLTIP_EDITS = [
      'The image matching that follows the motion treats this as 1.0, so match the game\'s own paper white or UI brightness '
      'setting.'),
     ('OcclusionDistanceCutoff', ', the same way Max GI Distance fades the GI but set on its own', ''),
-    ('OcclusionDistanceCutoff', 'Debug View > Linear Depth', 'Debug View > Depth'),
+    ('OcclusionDistanceCutoff', 'Shader View > Linear Depth', 'Debug View > Depth'),
     ('OcclusionAmount', 'Below 0 the opposite: those places get more bounce light, as if the walls around them filled them with '
      'light (-1 strongest).', ''),
     ('OcclusionAmount', 'every occlusion pass is skipped (it costs nothing)', 'every occlusion pass returns at once (it costs almost nothing)'),
@@ -277,7 +299,7 @@ def edit_tooltips(text):
 
 
 def rename(text):
-    text = re.sub(r'\bCRCGIV40_', 'CTAO_', text)
+    text = re.sub(r'\bCRCGIV50_', 'CTAO_', text)
     text = re.sub(r'\bCRCGI_', 'CTAO_', text)
     return text
 
@@ -328,13 +350,24 @@ def build(src):
     # CTAO has no GI consumers. Keep debug geometry available with the effect disabled.
     src = src.replace('return GIOn() || OcclusionOn();', 'return OcclusionOn() || CTAODebugView != 0;')
     src = src.replace('return OcclusionAmount != 0.0;', 'return (OcclusionAmount != 0.0 && ImageDarkening > 0.0) || CTAODebugView == 6 || (CTAODebugView == 1 && OcclusionAmount != 0.0);')
-    src = src.replace('return AutoFOV != 0 || DebugView == 12 || OffscreenCanvas == 3;', 'return AutoFOV != 0;')
+    src = src.replace('return AutoFOV != 0 || DbgView() == 12;', 'return AutoFOV != 0;')
     src = re.sub(r'return TemporalOn \|\| Multibounce [^;]*;', 'return TemporalOn || AutoFOV != 0 || CTAODebugView == 5;', src)
     src = src.replace('if (!FlowNeeded() && AlbedoResponse <= 0.0)', 'if (!FlowNeeded())')
+    # The emitter test reads the brightness of the picture itself (CTAO has no hit light buffer).
+    old = '    float lum = tex2Dlod(sRad, float4(uv, 0, 0)).a;'
+    if src.count(old) != 1:
+        fail('ContactEmitter changed shape: ' + old)
+    src = src.replace(old, '    float lum = tex2Dlod(sLuma, float4(uv, 0, 0)).r;')
+    src = src.replace('float z = max(GeoDepth((float2(base', 'float z = max(CTAOGeoDepth((float2(base')
+    # The share of open sky is for the cascades: CTAO has none, so its mask writes one target.
+    for old, new in ((', out float4 sky : SV_Target1)', ')'), ('\n    sky = float4(skyOpen, 0, 0, 1);', '')):
+        assert src.count(old) == 1, old
+        src = src.replace(old, new)
+    src = src.replace('float4 PS_ContactTiles(', 'float CTAOGeoDepth(float2 uv) { return tex2Dlod(sGeoN, float4(uv, 0, 0)).z; }   // the one depth CTAO keeps\nfloat4 PS_ContactTiles(')
     src = src.replace('effect resolution (GI, cascades, denoise)', 'geometry resolution')
     src = scene_always_has_depth(src)
     a = src.index('// ---- History persistence (pixel build) ----')     # CRCGI's own copies: CTAO keeps fewer (CTAO_CODE)
-    src = src[:a] + src[src.index('technique CRCGI_v4_0', a):]
+    src = src[:a] + src[src.index('technique CRCGI', a):]
     marker = '\n// ----------------------------------------------------------------------------\n// Technique:'
     k = src.index(marker)
     src = src[:k] + '\n' + CTAO_CODE + src[k:]
@@ -409,9 +442,14 @@ def technique():
     for i in (3, 2, 1, 0):
         t.append(p('Flow%d' % i, 'PS_Flow%d' % i, 'RenderTarget = CTAO_Flow%d;' % i))
     t.append(p('CamSamples', 'PS_CamSamples', 'RenderTarget = CTAO_CamSamples;'))
+    t.append(p('CamSums0', 'PS_CamSums0', 'RenderTarget = CTAO_CamSums0;'))
+    t.append(p('CamSums1', 'PS_CamSums1', 'RenderTarget = CTAO_CamSums1;'))
     t.append(p('CamMotion', 'PS_CamMotion', 'RenderTarget = CTAO_CamState;'))
     t.append(p('GeoFull', 'PS_GeoFull', 'RenderTarget = CTAO_GeoFull;'))   # before Prep: Prep reads its normals
     t.append(p('Prep', 'PS_Prep', 'RenderTarget0 = CTAO_GeoN; RenderTarget1 = CTAO_Thin;'))
+    t.append(p('Stats', 'PS_CTAOStats', 'RenderTarget = CTAO_Lum;'))
+    t.append(p('ContactTiles', 'PS_ContactTiles', 'RenderTarget = CTAO_ContactTiles;'))
+    t.append(p('ContactFlat', 'PS_ContactFlat', 'RenderTarget = CTAO_ContactFlat;'))
     t.append(p('Contact', 'PS_Contact', 'RenderTarget = CTAO_ContactAcc;'))
     t.append(p('ContactTemporal', 'PS_ContactTemporal', 'RenderTarget = CTAO_ContactTemporal;'))
     t.append(p('ContactBH', 'PS_ContactBH', 'RenderTarget = CTAO_ContactT1;'))
@@ -428,7 +466,7 @@ def technique():
 
 def main():
     out = sys.argv[1] if len(sys.argv) > 1 else os.path.join(REPO, 'Standalone Bits')
-    src = load_source()
+    src = split_camera_fit(load_source())
     src, chunks, need, fixed, uniforms = build(src)
     body, consts, ui_text, tun_out, adv = emit(src, chunks, need, fixed, uniforms)
     fx = ['#include "ReShade.fxh"\n\n',

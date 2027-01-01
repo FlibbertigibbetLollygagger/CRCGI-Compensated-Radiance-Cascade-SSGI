@@ -8,11 +8,11 @@
 #ifndef CRCGI_RESOLUTION_DIVISOR
     #define CRCGI_RESOLUTION_DIVISOR 4   // effect resolution (GI, cascades, denoise): 1 = full, 2 = half, 4 = quarter (default); powers of two
 #endif
-#ifndef CRCGI_BASE_TILE
-    #define CRCGI_BASE_TILE 2            // directions per probe axis in cascade 1 (the nearest): 2 (default) or 4
+#ifndef CRCGI_PROBE_DENSITY
+    #define CRCGI_PROBE_DENSITY 100      // cascade probes per screen area, in percent: 100 (default), 125, 150 or 200, at any effect resolution
 #endif
 #ifndef CRCGI_CASCADES
-    #define CRCGI_CASCADES 5             // 4, 5 (default) or 6 cascades. Each extra cascade adds a farther range (more rays, more memory)
+    #define CRCGI_CASCADES 6             // 4 to 8 cascades, 6 by default. Each extra cascade adds a farther range (more rays, more memory)
 #endif
 #ifndef CRCGI_CANVAS_MARGIN
     #define CRCGI_CANVAS_MARGIN 50       // off-screen canvas border on each side, in percent of the screen (0 = no canvas, 50 = default)
@@ -101,6 +101,8 @@
     #error "CRCGI_SECONDARY_DIVISOR: 0 (no map), 1, 2 (the default) or 4"
 #endif
 #define CT_W        (BUFFER_WIDTH / CT_DIV)
+#define CT_TILES_W  ((RC_HALF_W + 7) / 8)
+#define CT_TILES_H  ((RC_HALF_H + 7) / 8)
 #define CT_H        (BUFFER_HEIGHT / CT_DIV)
 // The full-resolution geometry (GeoFull) is kept at half the screen on each axis (at least 1): every texel holds the normal and
 // thin mark of one screen pixel (GeoSource: one of each 2 x 2), computed from that pixel's own full-resolution neighbours.
@@ -118,78 +120,115 @@
     #define SEC_W   (RC_HALF_W / CRCGI_SECONDARY_DIVISOR)
     #define SEC_H   (RC_HALF_H / CRCGI_SECONDARY_DIVISOR)
 #endif
-#if CRCGI_CASCADES >= 6
-    #define RC_PAD  (CRCGI_BASE_TILE * 32)                          // largest probe tile (cascade 5)
-#elif CRCGI_CASCADES == 5
-    #define RC_PAD  (CRCGI_BASE_TILE * 16)                          // largest probe tile (cascade 4)
+// Directions per probe axis in cascade 1 (the nearest); each farther cascade doubles it.
+#define RC_BASE_TILE 2
+// The probe grid: cascade 1 has one probe per 2 x 2 grid texels. At Probe Density 100 the grid is the effect resolution; above it
+// the grid alone grows (both axes by the square root of the density), so the probes sit closer together and trace more rays while
+// the geometry, the gathered light and the denoise stay at the effect resolution.
+#if CRCGI_PROBE_DENSITY == 100
+    #define RC_GRID_AXIS 1000
+#elif CRCGI_PROBE_DENSITY == 125
+    #define RC_GRID_AXIS 1118
+#elif CRCGI_PROBE_DENSITY == 150
+    #define RC_GRID_AXIS 1225
+#elif CRCGI_PROBE_DENSITY == 200
+    #define RC_GRID_AXIS 1414
 #else
-    #define RC_PAD  (CRCGI_BASE_TILE * 8)                           // largest probe tile (cascade 3)
+    #error "CRCGI_PROBE_DENSITY: 100 (the default), 125, 150 or 200"
 #endif
-#define RC_TEX_W    (((RC_HALF_W + RC_PAD - 1) / RC_PAD) * RC_PAD)
-#define RC_TEX_H    (((RC_HALF_H + RC_PAD - 1) / RC_PAD) * RC_PAD)
+#define RC_GRID_W   ((RC_HALF_W * RC_GRID_AXIS) / 1000)
+#define RC_GRID_H   ((RC_HALF_H * RC_GRID_AXIS) / 1000)
+#if CRCGI_CASCADES < 4 || CRCGI_CASCADES > 8
+    #error "CRCGI_CASCADES: 4, 5, 6 (the default), 7 or 8"
+#endif
+#if CRCGI_CASCADES >= 8
+    #define RC_PAD  256                                             // largest probe tile (cascade 8)
+#elif CRCGI_CASCADES == 7
+    #define RC_PAD  128                                             // largest probe tile (cascade 7)
+#elif CRCGI_CASCADES == 6
+    #define RC_PAD  64                                              // largest probe tile (cascade 6)
+#elif CRCGI_CASCADES == 5
+    #define RC_PAD  32                                              // largest probe tile (cascade 5)
+#else
+    #define RC_PAD  16                                              // largest probe tile (cascade 4)
+#endif
+#define RC_TEX_W    (((RC_GRID_W + RC_PAD - 1) / RC_PAD) * RC_PAD)
+#define RC_TEX_H    (((RC_GRID_H + RC_PAD - 1) / RC_PAD) * RC_PAD)
 #define RC_PI       3.14159265359
 
 static const float2 RC_SIZE      = float2(RC_HALF_W, RC_HALF_H);
+static const float2 RC_GRID      = float2(RC_GRID_W, RC_GRID_H);
 static const float2 CASC_SIZE    = float2(RC_TEX_W, RC_TEX_H);
 // Cascade atlas sizes. CRCGI_PACK_CASCADES (compute add-on only) trims each level to the probes it reads; the expressions nest
 // per level, so they are kept out of the pixel-shader build, whose preprocessor limits macro expansion depth (there the switch
 // does nothing and every level keeps the full atlas).
 #if CRCGI_PACK_CASCADES && defined(CRCGI_COMPUTE_KERNEL)
-#define RC_PROBES_W0 (CRCGI_PACK_CASCADES && ((2 * RC_HALF_W + 3 * (CRCGI_BASE_TILE * 1)) / (2 * (CRCGI_BASE_TILE * 1)) + 1) < (RC_TEX_W / (CRCGI_BASE_TILE * 1)) ? ((2 * RC_HALF_W + 3 * (CRCGI_BASE_TILE * 1)) / (2 * (CRCGI_BASE_TILE * 1)) + 1) : (RC_TEX_W / (CRCGI_BASE_TILE * 1)))
-#define RC_ATLAS_W0 (RC_PROBES_W0 * (CRCGI_BASE_TILE * 1))
-#define RC_PROBES_H0 (CRCGI_PACK_CASCADES && ((2 * RC_HALF_H + 3 * (CRCGI_BASE_TILE * 1)) / (2 * (CRCGI_BASE_TILE * 1)) + 1) < (RC_TEX_H / (CRCGI_BASE_TILE * 1)) ? ((2 * RC_HALF_H + 3 * (CRCGI_BASE_TILE * 1)) / (2 * (CRCGI_BASE_TILE * 1)) + 1) : (RC_TEX_H / (CRCGI_BASE_TILE * 1)))
-#define RC_ATLAS_H0 (RC_PROBES_H0 * (CRCGI_BASE_TILE * 1))
-#define RC_PROBES_W1 (CRCGI_PACK_CASCADES && (((2 * RC_HALF_W + 1 * (CRCGI_BASE_TILE * 2)) / (2 * (CRCGI_BASE_TILE * 2)) + 1) > ((RC_PROBES_W0 + 2) / 2) ? ((2 * RC_HALF_W + 1 * (CRCGI_BASE_TILE * 2)) / (2 * (CRCGI_BASE_TILE * 2)) + 1) : ((RC_PROBES_W0 + 2) / 2)) < (RC_TEX_W / (CRCGI_BASE_TILE * 2)) ? (((2 * RC_HALF_W + 1 * (CRCGI_BASE_TILE * 2)) / (2 * (CRCGI_BASE_TILE * 2)) + 1) > ((RC_PROBES_W0 + 2) / 2) ? ((2 * RC_HALF_W + 1 * (CRCGI_BASE_TILE * 2)) / (2 * (CRCGI_BASE_TILE * 2)) + 1) : ((RC_PROBES_W0 + 2) / 2)) : (RC_TEX_W / (CRCGI_BASE_TILE * 2)))
-#define RC_ATLAS_W1 (RC_PROBES_W1 * (CRCGI_BASE_TILE * 2))
-#define RC_PROBES_H1 (CRCGI_PACK_CASCADES && (((2 * RC_HALF_H + 1 * (CRCGI_BASE_TILE * 2)) / (2 * (CRCGI_BASE_TILE * 2)) + 1) > ((RC_PROBES_H0 + 2) / 2) ? ((2 * RC_HALF_H + 1 * (CRCGI_BASE_TILE * 2)) / (2 * (CRCGI_BASE_TILE * 2)) + 1) : ((RC_PROBES_H0 + 2) / 2)) < (RC_TEX_H / (CRCGI_BASE_TILE * 2)) ? (((2 * RC_HALF_H + 1 * (CRCGI_BASE_TILE * 2)) / (2 * (CRCGI_BASE_TILE * 2)) + 1) > ((RC_PROBES_H0 + 2) / 2) ? ((2 * RC_HALF_H + 1 * (CRCGI_BASE_TILE * 2)) / (2 * (CRCGI_BASE_TILE * 2)) + 1) : ((RC_PROBES_H0 + 2) / 2)) : (RC_TEX_H / (CRCGI_BASE_TILE * 2)))
-#define RC_ATLAS_H1 (RC_PROBES_H1 * (CRCGI_BASE_TILE * 2))
-#define RC_PROBES_W2 (CRCGI_PACK_CASCADES && (((2 * RC_HALF_W + 1 * (CRCGI_BASE_TILE * 4)) / (2 * (CRCGI_BASE_TILE * 4)) + 1) > ((RC_PROBES_W1 + 2) / 2) ? ((2 * RC_HALF_W + 1 * (CRCGI_BASE_TILE * 4)) / (2 * (CRCGI_BASE_TILE * 4)) + 1) : ((RC_PROBES_W1 + 2) / 2)) < (RC_TEX_W / (CRCGI_BASE_TILE * 4)) ? (((2 * RC_HALF_W + 1 * (CRCGI_BASE_TILE * 4)) / (2 * (CRCGI_BASE_TILE * 4)) + 1) > ((RC_PROBES_W1 + 2) / 2) ? ((2 * RC_HALF_W + 1 * (CRCGI_BASE_TILE * 4)) / (2 * (CRCGI_BASE_TILE * 4)) + 1) : ((RC_PROBES_W1 + 2) / 2)) : (RC_TEX_W / (CRCGI_BASE_TILE * 4)))
-#define RC_ATLAS_W2 (RC_PROBES_W2 * (CRCGI_BASE_TILE * 4))
-#define RC_PROBES_H2 (CRCGI_PACK_CASCADES && (((2 * RC_HALF_H + 1 * (CRCGI_BASE_TILE * 4)) / (2 * (CRCGI_BASE_TILE * 4)) + 1) > ((RC_PROBES_H1 + 2) / 2) ? ((2 * RC_HALF_H + 1 * (CRCGI_BASE_TILE * 4)) / (2 * (CRCGI_BASE_TILE * 4)) + 1) : ((RC_PROBES_H1 + 2) / 2)) < (RC_TEX_H / (CRCGI_BASE_TILE * 4)) ? (((2 * RC_HALF_H + 1 * (CRCGI_BASE_TILE * 4)) / (2 * (CRCGI_BASE_TILE * 4)) + 1) > ((RC_PROBES_H1 + 2) / 2) ? ((2 * RC_HALF_H + 1 * (CRCGI_BASE_TILE * 4)) / (2 * (CRCGI_BASE_TILE * 4)) + 1) : ((RC_PROBES_H1 + 2) / 2)) : (RC_TEX_H / (CRCGI_BASE_TILE * 4)))
-#define RC_ATLAS_H2 (RC_PROBES_H2 * (CRCGI_BASE_TILE * 4))
-#define RC_PROBES_W3 (CRCGI_PACK_CASCADES && (((2 * RC_HALF_W + 1 * (CRCGI_BASE_TILE * 8)) / (2 * (CRCGI_BASE_TILE * 8)) + 1) > ((RC_PROBES_W2 + 2) / 2) ? ((2 * RC_HALF_W + 1 * (CRCGI_BASE_TILE * 8)) / (2 * (CRCGI_BASE_TILE * 8)) + 1) : ((RC_PROBES_W2 + 2) / 2)) < (RC_TEX_W / (CRCGI_BASE_TILE * 8)) ? (((2 * RC_HALF_W + 1 * (CRCGI_BASE_TILE * 8)) / (2 * (CRCGI_BASE_TILE * 8)) + 1) > ((RC_PROBES_W2 + 2) / 2) ? ((2 * RC_HALF_W + 1 * (CRCGI_BASE_TILE * 8)) / (2 * (CRCGI_BASE_TILE * 8)) + 1) : ((RC_PROBES_W2 + 2) / 2)) : (RC_TEX_W / (CRCGI_BASE_TILE * 8)))
-#define RC_ATLAS_W3 (RC_PROBES_W3 * (CRCGI_BASE_TILE * 8))
-#define RC_PROBES_H3 (CRCGI_PACK_CASCADES && (((2 * RC_HALF_H + 1 * (CRCGI_BASE_TILE * 8)) / (2 * (CRCGI_BASE_TILE * 8)) + 1) > ((RC_PROBES_H2 + 2) / 2) ? ((2 * RC_HALF_H + 1 * (CRCGI_BASE_TILE * 8)) / (2 * (CRCGI_BASE_TILE * 8)) + 1) : ((RC_PROBES_H2 + 2) / 2)) < (RC_TEX_H / (CRCGI_BASE_TILE * 8)) ? (((2 * RC_HALF_H + 1 * (CRCGI_BASE_TILE * 8)) / (2 * (CRCGI_BASE_TILE * 8)) + 1) > ((RC_PROBES_H2 + 2) / 2) ? ((2 * RC_HALF_H + 1 * (CRCGI_BASE_TILE * 8)) / (2 * (CRCGI_BASE_TILE * 8)) + 1) : ((RC_PROBES_H2 + 2) / 2)) : (RC_TEX_H / (CRCGI_BASE_TILE * 8)))
-#define RC_ATLAS_H3 (RC_PROBES_H3 * (CRCGI_BASE_TILE * 8))
-#define RC_PROBES_W4 (CRCGI_PACK_CASCADES && (((2 * RC_HALF_W + 1 * (CRCGI_BASE_TILE * 16)) / (2 * (CRCGI_BASE_TILE * 16)) + 1) > ((RC_PROBES_W3 + 2) / 2) ? ((2 * RC_HALF_W + 1 * (CRCGI_BASE_TILE * 16)) / (2 * (CRCGI_BASE_TILE * 16)) + 1) : ((RC_PROBES_W3 + 2) / 2)) < (RC_TEX_W / (CRCGI_BASE_TILE * 16)) ? (((2 * RC_HALF_W + 1 * (CRCGI_BASE_TILE * 16)) / (2 * (CRCGI_BASE_TILE * 16)) + 1) > ((RC_PROBES_W3 + 2) / 2) ? ((2 * RC_HALF_W + 1 * (CRCGI_BASE_TILE * 16)) / (2 * (CRCGI_BASE_TILE * 16)) + 1) : ((RC_PROBES_W3 + 2) / 2)) : (RC_TEX_W / (CRCGI_BASE_TILE * 16)))
-#define RC_ATLAS_W4 (RC_PROBES_W4 * (CRCGI_BASE_TILE * 16))
-#define RC_PROBES_H4 (CRCGI_PACK_CASCADES && (((2 * RC_HALF_H + 1 * (CRCGI_BASE_TILE * 16)) / (2 * (CRCGI_BASE_TILE * 16)) + 1) > ((RC_PROBES_H3 + 2) / 2) ? ((2 * RC_HALF_H + 1 * (CRCGI_BASE_TILE * 16)) / (2 * (CRCGI_BASE_TILE * 16)) + 1) : ((RC_PROBES_H3 + 2) / 2)) < (RC_TEX_H / (CRCGI_BASE_TILE * 16)) ? (((2 * RC_HALF_H + 1 * (CRCGI_BASE_TILE * 16)) / (2 * (CRCGI_BASE_TILE * 16)) + 1) > ((RC_PROBES_H3 + 2) / 2) ? ((2 * RC_HALF_H + 1 * (CRCGI_BASE_TILE * 16)) / (2 * (CRCGI_BASE_TILE * 16)) + 1) : ((RC_PROBES_H3 + 2) / 2)) : (RC_TEX_H / (CRCGI_BASE_TILE * 16)))
-#define RC_ATLAS_H4 (RC_PROBES_H4 * (CRCGI_BASE_TILE * 16))
-#define RC_PROBES_W5 (CRCGI_PACK_CASCADES && (((2 * RC_HALF_W + 1 * (CRCGI_BASE_TILE * 32)) / (2 * (CRCGI_BASE_TILE * 32)) + 1) > ((RC_PROBES_W4 + 2) / 2) ? ((2 * RC_HALF_W + 1 * (CRCGI_BASE_TILE * 32)) / (2 * (CRCGI_BASE_TILE * 32)) + 1) : ((RC_PROBES_W4 + 2) / 2)) < (RC_TEX_W / (CRCGI_BASE_TILE * 32)) ? (((2 * RC_HALF_W + 1 * (CRCGI_BASE_TILE * 32)) / (2 * (CRCGI_BASE_TILE * 32)) + 1) > ((RC_PROBES_W4 + 2) / 2) ? ((2 * RC_HALF_W + 1 * (CRCGI_BASE_TILE * 32)) / (2 * (CRCGI_BASE_TILE * 32)) + 1) : ((RC_PROBES_W4 + 2) / 2)) : (RC_TEX_W / (CRCGI_BASE_TILE * 32)))
-#define RC_ATLAS_W5 (RC_PROBES_W5 * (CRCGI_BASE_TILE * 32))
-#define RC_PROBES_H5 (CRCGI_PACK_CASCADES && (((2 * RC_HALF_H + 1 * (CRCGI_BASE_TILE * 32)) / (2 * (CRCGI_BASE_TILE * 32)) + 1) > ((RC_PROBES_H4 + 2) / 2) ? ((2 * RC_HALF_H + 1 * (CRCGI_BASE_TILE * 32)) / (2 * (CRCGI_BASE_TILE * 32)) + 1) : ((RC_PROBES_H4 + 2) / 2)) < (RC_TEX_H / (CRCGI_BASE_TILE * 32)) ? (((2 * RC_HALF_H + 1 * (CRCGI_BASE_TILE * 32)) / (2 * (CRCGI_BASE_TILE * 32)) + 1) > ((RC_PROBES_H4 + 2) / 2) ? ((2 * RC_HALF_H + 1 * (CRCGI_BASE_TILE * 32)) / (2 * (CRCGI_BASE_TILE * 32)) + 1) : ((RC_PROBES_H4 + 2) / 2)) : (RC_TEX_H / (CRCGI_BASE_TILE * 32)))
-#define RC_ATLAS_H5 (RC_PROBES_H5 * (CRCGI_BASE_TILE * 32))
+#define RC_PROBES_W0 (CRCGI_PACK_CASCADES && ((2 * RC_GRID_W + 3 * 2) / (2 * 2) + 1) < (RC_TEX_W / 2) ? ((2 * RC_GRID_W + 3 * 2) / (2 * 2) + 1) : (RC_TEX_W / 2))
+#define RC_ATLAS_W0 (RC_PROBES_W0 * 2)
+#define RC_PROBES_H0 (CRCGI_PACK_CASCADES && ((2 * RC_GRID_H + 3 * 2) / (2 * 2) + 1) < (RC_TEX_H / 2) ? ((2 * RC_GRID_H + 3 * 2) / (2 * 2) + 1) : (RC_TEX_H / 2))
+#define RC_ATLAS_H0 (RC_PROBES_H0 * 2)
+#define RC_PROBES_W1 (CRCGI_PACK_CASCADES && (((2 * RC_GRID_W + 1 * 4) / (2 * 4) + 1) > ((RC_PROBES_W0 + 2) / 2) ? ((2 * RC_GRID_W + 1 * 4) / (2 * 4) + 1) : ((RC_PROBES_W0 + 2) / 2)) < (RC_TEX_W / 4) ? (((2 * RC_GRID_W + 1 * 4) / (2 * 4) + 1) > ((RC_PROBES_W0 + 2) / 2) ? ((2 * RC_GRID_W + 1 * 4) / (2 * 4) + 1) : ((RC_PROBES_W0 + 2) / 2)) : (RC_TEX_W / 4))
+#define RC_ATLAS_W1 (RC_PROBES_W1 * 4)
+#define RC_PROBES_H1 (CRCGI_PACK_CASCADES && (((2 * RC_GRID_H + 1 * 4) / (2 * 4) + 1) > ((RC_PROBES_H0 + 2) / 2) ? ((2 * RC_GRID_H + 1 * 4) / (2 * 4) + 1) : ((RC_PROBES_H0 + 2) / 2)) < (RC_TEX_H / 4) ? (((2 * RC_GRID_H + 1 * 4) / (2 * 4) + 1) > ((RC_PROBES_H0 + 2) / 2) ? ((2 * RC_GRID_H + 1 * 4) / (2 * 4) + 1) : ((RC_PROBES_H0 + 2) / 2)) : (RC_TEX_H / 4))
+#define RC_ATLAS_H1 (RC_PROBES_H1 * 4)
+#define RC_PROBES_W2 (CRCGI_PACK_CASCADES && (((2 * RC_GRID_W + 1 * 8) / (2 * 8) + 1) > ((RC_PROBES_W1 + 2) / 2) ? ((2 * RC_GRID_W + 1 * 8) / (2 * 8) + 1) : ((RC_PROBES_W1 + 2) / 2)) < (RC_TEX_W / 8) ? (((2 * RC_GRID_W + 1 * 8) / (2 * 8) + 1) > ((RC_PROBES_W1 + 2) / 2) ? ((2 * RC_GRID_W + 1 * 8) / (2 * 8) + 1) : ((RC_PROBES_W1 + 2) / 2)) : (RC_TEX_W / 8))
+#define RC_ATLAS_W2 (RC_PROBES_W2 * 8)
+#define RC_PROBES_H2 (CRCGI_PACK_CASCADES && (((2 * RC_GRID_H + 1 * 8) / (2 * 8) + 1) > ((RC_PROBES_H1 + 2) / 2) ? ((2 * RC_GRID_H + 1 * 8) / (2 * 8) + 1) : ((RC_PROBES_H1 + 2) / 2)) < (RC_TEX_H / 8) ? (((2 * RC_GRID_H + 1 * 8) / (2 * 8) + 1) > ((RC_PROBES_H1 + 2) / 2) ? ((2 * RC_GRID_H + 1 * 8) / (2 * 8) + 1) : ((RC_PROBES_H1 + 2) / 2)) : (RC_TEX_H / 8))
+#define RC_ATLAS_H2 (RC_PROBES_H2 * 8)
+#define RC_PROBES_W3 (CRCGI_PACK_CASCADES && (((2 * RC_GRID_W + 1 * 16) / (2 * 16) + 1) > ((RC_PROBES_W2 + 2) / 2) ? ((2 * RC_GRID_W + 1 * 16) / (2 * 16) + 1) : ((RC_PROBES_W2 + 2) / 2)) < (RC_TEX_W / 16) ? (((2 * RC_GRID_W + 1 * 16) / (2 * 16) + 1) > ((RC_PROBES_W2 + 2) / 2) ? ((2 * RC_GRID_W + 1 * 16) / (2 * 16) + 1) : ((RC_PROBES_W2 + 2) / 2)) : (RC_TEX_W / 16))
+#define RC_ATLAS_W3 (RC_PROBES_W3 * 16)
+#define RC_PROBES_H3 (CRCGI_PACK_CASCADES && (((2 * RC_GRID_H + 1 * 16) / (2 * 16) + 1) > ((RC_PROBES_H2 + 2) / 2) ? ((2 * RC_GRID_H + 1 * 16) / (2 * 16) + 1) : ((RC_PROBES_H2 + 2) / 2)) < (RC_TEX_H / 16) ? (((2 * RC_GRID_H + 1 * 16) / (2 * 16) + 1) > ((RC_PROBES_H2 + 2) / 2) ? ((2 * RC_GRID_H + 1 * 16) / (2 * 16) + 1) : ((RC_PROBES_H2 + 2) / 2)) : (RC_TEX_H / 16))
+#define RC_ATLAS_H3 (RC_PROBES_H3 * 16)
+#define RC_PROBES_W4 (CRCGI_PACK_CASCADES && (((2 * RC_GRID_W + 1 * 32) / (2 * 32) + 1) > ((RC_PROBES_W3 + 2) / 2) ? ((2 * RC_GRID_W + 1 * 32) / (2 * 32) + 1) : ((RC_PROBES_W3 + 2) / 2)) < (RC_TEX_W / 32) ? (((2 * RC_GRID_W + 1 * 32) / (2 * 32) + 1) > ((RC_PROBES_W3 + 2) / 2) ? ((2 * RC_GRID_W + 1 * 32) / (2 * 32) + 1) : ((RC_PROBES_W3 + 2) / 2)) : (RC_TEX_W / 32))
+#define RC_ATLAS_W4 (RC_PROBES_W4 * 32)
+#define RC_PROBES_H4 (CRCGI_PACK_CASCADES && (((2 * RC_GRID_H + 1 * 32) / (2 * 32) + 1) > ((RC_PROBES_H3 + 2) / 2) ? ((2 * RC_GRID_H + 1 * 32) / (2 * 32) + 1) : ((RC_PROBES_H3 + 2) / 2)) < (RC_TEX_H / 32) ? (((2 * RC_GRID_H + 1 * 32) / (2 * 32) + 1) > ((RC_PROBES_H3 + 2) / 2) ? ((2 * RC_GRID_H + 1 * 32) / (2 * 32) + 1) : ((RC_PROBES_H3 + 2) / 2)) : (RC_TEX_H / 32))
+#define RC_ATLAS_H4 (RC_PROBES_H4 * 32)
+#define RC_PROBES_W5 (CRCGI_PACK_CASCADES && (((2 * RC_GRID_W + 1 * 64) / (2 * 64) + 1) > ((RC_PROBES_W4 + 2) / 2) ? ((2 * RC_GRID_W + 1 * 64) / (2 * 64) + 1) : ((RC_PROBES_W4 + 2) / 2)) < (RC_TEX_W / 64) ? (((2 * RC_GRID_W + 1 * 64) / (2 * 64) + 1) > ((RC_PROBES_W4 + 2) / 2) ? ((2 * RC_GRID_W + 1 * 64) / (2 * 64) + 1) : ((RC_PROBES_W4 + 2) / 2)) : (RC_TEX_W / 64))
+#define RC_ATLAS_W5 (RC_PROBES_W5 * 64)
+#define RC_PROBES_H5 (CRCGI_PACK_CASCADES && (((2 * RC_GRID_H + 1 * 64) / (2 * 64) + 1) > ((RC_PROBES_H4 + 2) / 2) ? ((2 * RC_GRID_H + 1 * 64) / (2 * 64) + 1) : ((RC_PROBES_H4 + 2) / 2)) < (RC_TEX_H / 64) ? (((2 * RC_GRID_H + 1 * 64) / (2 * 64) + 1) > ((RC_PROBES_H4 + 2) / 2) ? ((2 * RC_GRID_H + 1 * 64) / (2 * 64) + 1) : ((RC_PROBES_H4 + 2) / 2)) : (RC_TEX_H / 64))
+#define RC_ATLAS_H5 (RC_PROBES_H5 * 64)
 #else
-#define RC_PROBES_W0 (RC_TEX_W / (CRCGI_BASE_TILE * 1))
-#define RC_ATLAS_W0 (RC_PROBES_W0 * (CRCGI_BASE_TILE * 1))
-#define RC_PROBES_H0 (RC_TEX_H / (CRCGI_BASE_TILE * 1))
-#define RC_ATLAS_H0 (RC_PROBES_H0 * (CRCGI_BASE_TILE * 1))
-#define RC_PROBES_W1 (RC_TEX_W / (CRCGI_BASE_TILE * 2))
-#define RC_ATLAS_W1 (RC_PROBES_W1 * (CRCGI_BASE_TILE * 2))
-#define RC_PROBES_H1 (RC_TEX_H / (CRCGI_BASE_TILE * 2))
-#define RC_ATLAS_H1 (RC_PROBES_H1 * (CRCGI_BASE_TILE * 2))
-#define RC_PROBES_W2 (RC_TEX_W / (CRCGI_BASE_TILE * 4))
-#define RC_ATLAS_W2 (RC_PROBES_W2 * (CRCGI_BASE_TILE * 4))
-#define RC_PROBES_H2 (RC_TEX_H / (CRCGI_BASE_TILE * 4))
-#define RC_ATLAS_H2 (RC_PROBES_H2 * (CRCGI_BASE_TILE * 4))
-#define RC_PROBES_W3 (RC_TEX_W / (CRCGI_BASE_TILE * 8))
-#define RC_ATLAS_W3 (RC_PROBES_W3 * (CRCGI_BASE_TILE * 8))
-#define RC_PROBES_H3 (RC_TEX_H / (CRCGI_BASE_TILE * 8))
-#define RC_ATLAS_H3 (RC_PROBES_H3 * (CRCGI_BASE_TILE * 8))
-#define RC_PROBES_W4 (RC_TEX_W / (CRCGI_BASE_TILE * 16))
-#define RC_ATLAS_W4 (RC_PROBES_W4 * (CRCGI_BASE_TILE * 16))
-#define RC_PROBES_H4 (RC_TEX_H / (CRCGI_BASE_TILE * 16))
-#define RC_ATLAS_H4 (RC_PROBES_H4 * (CRCGI_BASE_TILE * 16))
-#define RC_PROBES_W5 (RC_TEX_W / (CRCGI_BASE_TILE * 32))
-#define RC_ATLAS_W5 (RC_PROBES_W5 * (CRCGI_BASE_TILE * 32))
-#define RC_PROBES_H5 (RC_TEX_H / (CRCGI_BASE_TILE * 32))
-#define RC_ATLAS_H5 (RC_PROBES_H5 * (CRCGI_BASE_TILE * 32))
+#define RC_PROBES_W0 (RC_TEX_W / 2)
+#define RC_ATLAS_W0 (RC_PROBES_W0 * 2)
+#define RC_PROBES_H0 (RC_TEX_H / 2)
+#define RC_ATLAS_H0 (RC_PROBES_H0 * 2)
+#define RC_PROBES_W1 (RC_TEX_W / 4)
+#define RC_ATLAS_W1 (RC_PROBES_W1 * 4)
+#define RC_PROBES_H1 (RC_TEX_H / 4)
+#define RC_ATLAS_H1 (RC_PROBES_H1 * 4)
+#define RC_PROBES_W2 (RC_TEX_W / 8)
+#define RC_ATLAS_W2 (RC_PROBES_W2 * 8)
+#define RC_PROBES_H2 (RC_TEX_H / 8)
+#define RC_ATLAS_H2 (RC_PROBES_H2 * 8)
+#define RC_PROBES_W3 (RC_TEX_W / 16)
+#define RC_ATLAS_W3 (RC_PROBES_W3 * 16)
+#define RC_PROBES_H3 (RC_TEX_H / 16)
+#define RC_ATLAS_H3 (RC_PROBES_H3 * 16)
+#define RC_PROBES_W4 (RC_TEX_W / 32)
+#define RC_ATLAS_W4 (RC_PROBES_W4 * 32)
+#define RC_PROBES_H4 (RC_TEX_H / 32)
+#define RC_ATLAS_H4 (RC_PROBES_H4 * 32)
+#define RC_PROBES_W5 (RC_TEX_W / 64)
+#define RC_ATLAS_W5 (RC_PROBES_W5 * 64)
+#define RC_PROBES_H5 (RC_TEX_H / 64)
+#define RC_ATLAS_H5 (RC_PROBES_H5 * 64)
 #endif
+// Cascades 7 and 8 keep the full atlas: their few probes leave nothing to trim, and nesting the expressions two levels deeper would
+// make them 36 times as long.
+#define RC_PROBES_W6 (RC_TEX_W / 128)
+#define RC_ATLAS_W6 (RC_PROBES_W6 * 128)
+#define RC_PROBES_H6 (RC_TEX_H / 128)
+#define RC_ATLAS_H6 (RC_PROBES_H6 * 128)
+#define RC_PROBES_W7 (RC_TEX_W / 256)
+#define RC_ATLAS_W7 (RC_PROBES_W7 * 256)
+#define RC_PROBES_H7 (RC_TEX_H / 256)
+#define RC_ATLAS_H7 (RC_PROBES_H7 * 256)
 #define RC_P0_W     RC_PROBES_W0
 #define RC_P0_H     RC_PROBES_H0
 static const float2 P0_SIZE      = float2(RC_P0_W, RC_P0_H);
 static const int2   RC_MAX_TEXEL = int2(RC_HALF_W - 1, RC_HALF_H - 1);
 static const float  RES_SCALE    = BUFFER_HEIGHT / 1440.0;      // internal only: the cascade layout's travel unit (no setting uses it)
+static const float  RC_DENSITY   = float(RC_GRID_W) / float(RC_HALF_W);   // grid texels per cascade texel along an axis (1 at Probe Density 100)
 static const float  RC_DIV       = CRCGI_RESOLUTION_DIVISOR;    // full-res pixels per cascade texel
 static const float2 CT_SIZE      = float2(CT_W, CT_H);          // occlusion bitmask buffer (the Occlusion)
 static const float  CT_PX        = CT_DIV;                       // full-res pixels per contact texel
@@ -209,6 +248,20 @@ static const float2 CANVAS_M     = float2(CANVAS_PAD_W, CANVAS_PAD_H) / float2(R
 float2 ScreenToCanvas(float2 u) { return (u + CANVAS_M) / (1.0 + 2.0 * CANVAS_M); }
 float2 CanvasToScreen(float2 c) { return c * (1.0 + 2.0 * CANVAS_M) - CANVAS_M; }
 
+// The world-space canvas: a cube map around the camera, six faces of CUBE_FACE^2 texels side by side (3 x 2), about half the effect
+// resolution's detail. It covers every direction, so nothing leaves it by turning away. 1 x 1 without a canvas.
+#if CRCGI_CANVAS_MARGIN > 0
+    #if RC_HALF_H < 384
+        #define CUBE_FACE RC_HALF_H
+    #else
+        #define CUBE_FACE 384
+    #endif
+#else
+    #define CUBE_FACE 1
+#endif
+#define CUBE_W      (3 * CUBE_FACE)
+#define CUBE_H      (2 * CUBE_FACE)
+
 // A remembered texel's trust as a ray uses it: the long tail of almost-forgotten texels counts for less than its value (a texel at a
 // third of its trust gives a fifth), so stale light and stale occluders fade out smoothly instead of lingering at low weight.
 float CanvasTrustCurve(float w)
@@ -222,22 +275,36 @@ float CanvasTrustCurve(float w)
 #define SKYMAP_H 32
 
 uniform int framecount < source = "framecount"; >;
-// The compute add-on's GI checkerboard flag is supplied through the compute constant buffer. The
-// pixel-shader build does not checkerboard.
+// Bit 1: the far cascades trace half of their probes per frame, in a checkerboard. The compute add-on supplies the flags through the
+// compute constant buffer (a switch without a reload); the pixel-shader build has a preprocessor definition for it.
 #ifndef CRCGI_COMPUTE_KERNEL
     #define CRCGI_OptimizationFlags 0u
 #endif
 
-// CRCGI_FP16: the colour sums of the filters (the GI's a-trous and upsample, the Occlusion's blur) as 16-bit floats in the compute
-// kernels. min16float is a precision hint: GPUs with fast 16-bit maths use it, the others (and Direct3D 11 drivers without it) run
-// 32 bits, so it never fails to compile. Depth, positions, UVs, the camera, weights and variances stay 32-bit everywhere, and the
-// pixel-shader build (ReShade FX has no 16-bit types) always uses float.
+// The pixel build needs Shader Model 4: the occlusion is a 32-bit mask (Direct3D 9 has no bitwise operations), and the settings alone take
+// more than the 224 constants a Direct3D 9 pixel shader has. Without this the compiler stops at a register number (X4509).
+#if defined(__RENDERER__) && !defined(CRCGI_COMPUTE_KERNEL)
+    #if __RENDERER__ < 0xa000
+        #error "CRCGI needs Direct3D 10 or newer. For a Direct3D 8 or 9 game, put DXVK next to it and install ReShade for Vulkan."
+    #endif
+#endif
+
+// CRCGI_FP16: colour, normals, edge weights and visibility as 16-bit floats in the hot loops of the compute kernels: the motion search,
+// the cascades' rays and history, the probe averages and the gather, the GI's history, denoise and upsample, the Occlusion's
+// history, blur, surround and upsample.
+// Everything between a texture read and the sum it goes into is 16-bit, so no conversion is paid in between. min16float is a precision
+// hint: GPUs with 16-bit maths use it, the others (and Direct3D 11 drivers without it) run 32 bits, so it never fails to compile.
+// Depth, positions, UVs, the camera, variances, the tone curves and the cascade directions stay 32-bit everywhere (16 bits cannot hold
+// them), so do sums of weights that are divided by (a small one would round to zero) and local arrays (16-bit ones came back wrong on
+// Direct3D 11 in the merge), and the pixel-shader build (ReShade FX has no 16-bit types) always uses float.
 #if CRCGI_FP16 && defined(CRCGI_COMPUTE_KERNEL)
     #define rc_float  min16float
+    #define rc_float2 min16float2
     #define rc_float3 min16float3
     #define rc_float4 min16float4
 #else
     #define rc_float  float
+    #define rc_float2 float2
     #define rc_float3 float3
     #define rc_float4 float4
 #endif

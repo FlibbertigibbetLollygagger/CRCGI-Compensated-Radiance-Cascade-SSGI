@@ -161,15 +161,15 @@ def tile_flow(text):
     for n, offset in enumerate(('+ float2(texUV.x, 0)', '- float2(texUV.x, 0)',
                                 '+ float2(0, texUV.y)', '- float2(0, texUV.y)'), 1):
         dx, dy = ((1, 0), (-1, 0), (0, 1), (0, -1))[n-1]
-        text = replace_once(text, f'float lc{n} = tex2Dlod(sLuma, float4(uv {offset}, 0, LOD)).r;',
-                            f'float lc{n} = FlowPresentTap(uv, LOD, texUV, int2({dx}, {dy})).r;')
+        text = replace_once(text, f'rc_float lc{n} = rc_float(tex2Dlod(sLuma, float4(uv {offset}, 0, LOD)).r);',
+                            f'rc_float lc{n} = rc_float(FlowPresentTap(uv, LOD, texUV, int2({dx}, {dy})).r);')
     text = replace_once(text, 'float4 spv = tex2Dlod(sLumaPrev, float4(uvG, 0, LOD));',
                         'float4 spv = FlowPreviousTap(uvG, LOD, int2(gx, gy) - ((RADIUS) + 1), gx >= 1 && gx <= 2 * (RADIUS) + 1 && gy >= 1 && gy <= 2 * (RADIUS) + 1);')
     return replace_once(text, '= tex2Dlod(sGeoPrev, float4(uvG, 0, 0)).z;', '= spv.a;')
 
 
 def tile_atrous(text):
-    text = replace_once(text, 'float DenoiseTapWeight(', ATROUS_TILE + '\nfloat DenoiseTapWeight(')
+    text = replace_once(text, 'rc_float DenoiseTapWeight(', ATROUS_TILE + '\nrc_float DenoiseTapWeight(')
     text = edit_function(text, 'DenoiseTapWeight', lambda body: replace_once(
         body, 'tex2Dlod(sGeoN, float4(su, 0, 0))', 'AtrousGeometryTap(su)'))
     # One AtrousCore for every pass (its source texture is a parameter): the tile is used only by the kernels that load it

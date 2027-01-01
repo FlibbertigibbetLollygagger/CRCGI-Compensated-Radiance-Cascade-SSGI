@@ -3,15 +3,30 @@
 // Hemisphere / cascade geometry helpers
 // ----------------------------------------------------------------------------
 
-// Probe tile size (directions per axis) of a cascade: 2, 4, 8, 16 (x BASE_TILE / 2).
+// Probe tile size (directions per axis) of a cascade: 2, 4, 8, 16, 32, 64, 128, 256.
 int CascadeTile(int level)
 {
-    return CRCGI_BASE_TILE * ((level <= 0) ? 1 : ((level == 1) ? 2 : ((level == 2) ? 4 : ((level == 3) ? 8 : ((level == 4) ? 16 : 32)))));
+    return int(RC_BASE_TILE) << max(level, 0);
 }
 
 // Accumulated cascades (Far Cascades: Accumulate From): own history, per-frame jitter, longer accumulation.
 int FarStartLevel() { return clamp(FarAccumStart - 1, 1, CRCGI_CASCADES - 1); }
-bool CascadeAccumulates(int level) { return TemporalOn && TemporalFrames > 1.0 && level >= FarStartLevel(); }
+// One cascade's value of a per-cascade setting (level 0 = the nearest). Cascades 7 and 8 use the sixth's.
+float PerCascade(float3 near, float3 far, int level)
+{
+    float3 v = (level < 3) ? near : far;
+    int i = (level < 3) ? level : level - 3;
+    return (i == 0) ? v.x : (i == 1) ? v.y : v.z;
+}
+// Frames accumulated by the final light (cascade 1's own number) and by the cascades that keep their own history: Frames Accumulated x
+// Growth ^ (steps past the start + 1) x the cascade's own multiplier, at most 64.
+float GIFrames() { return clamp(TemporalFrames * CascadeFramesNear.x, 1.0, 64.0); }
+float CascadeFrames(int level)
+{
+    return min(TemporalFrames * pow(max(FarAccumGrowth, 1.0), float(level - FarStartLevel() + 1)) * PerCascade(CascadeFramesNear, CascadeFramesFar, level), 64.0);
+}
+bool CascadeAccumulates(int level) { return TemporalOn && level >= FarStartLevel() && CascadeFrames(level) > 1.0; }
+float FarJitterOf(int level) { return min(FarJitter * PerCascade(CascadeJitterNear, CascadeJitterFar, level), 1.0); }
 
 // Shirley-Chiu concentric map, unit square -> unit disk. Cells of a finer tile nest exactly inside
 // cells of a coarser one, which the merge relies on.
@@ -105,6 +120,18 @@ float GeoDepth(float2 uv) { return tex2Dlod(sGeoZ, float4(uv, 0, 0)).r; }
 // (tile 8 texels and up, probes 16+ pixels apart) take the median depth, so they do not jump between a near and a far wall either.
 // A thin feature takes its light from the solid probes around it (the gather weighs probes by surface agreement and falls back to
 // them), which changes smoothly as it moves.
+// The cascade texel at the middle of a probe's tile, and that tile's width in cascade texels (the grid may be finer than the geometry).
+int2 ProbeCentre(int level, int2 probe)
+{
+    int N = CascadeTile(level);
+#if CRCGI_PROBE_DENSITY == 100
+    return min(probe * N + N / 2, RC_MAX_TEXEL);
+#else
+    return min(((2 * probe + 1) * N * int2(RC_HALF_W, RC_HALF_H)) / (2 * int2(RC_GRID_W, RC_GRID_H)), RC_MAX_TEXEL);
+#endif
+}
+float ProbeSpacing(int level) { return float(CascadeTile(level)) / RC_DENSITY; }
+
 float ProbeRank(float4 g, float2 u)
 {
     if (g.z >= SkyDepthThreshold)
@@ -116,9 +143,8 @@ float ProbeRank(float4 g, float2 u)
 // probe traces from) does not change from frame to frame on a still picture.
 void ProbePick(int level, int2 probe, out float4 g, out int2 texel, out float rank)
 {
-    int N = CascadeTile(level);
-    int2 pc = min(probe * N + N / 2, RC_MAX_TEXEL);
-    int q = max(N / 4, 1);
+    int2 pc = ProbeCentre(level, probe);
+    int q = max(int(ProbeSpacing(level) * 0.25), 1);
     int2 t[5];
     t[0] = pc;
     t[1] = clamp(pc + int2(q, 0), int2(0, 0), RC_MAX_TEXEL);
@@ -181,10 +207,10 @@ void ProbeGeometryEx(int level, int2 probe, out float4 g, out float2 uvp, out in
     float rank;
     ProbePick(level, probe, g, stable, rank);
     uvp = (float2(stable) + 0.5) / RC_SIZE;
-    if (FarJitter > 0.0 && level >= 2 && CascadeAccumulates(level))
+    float jit = FarJitterOf(level);
+    if (jit > 0.0 && level >= 2 && CascadeAccumulates(level))
     {
-        int N = CascadeTile(level);
-        int h = int(floor(float(N) * ((level >= 3) ? 0.25 : 0.5) * FarJitter * 0.5));
+        int h = int(floor(ProbeSpacing(level) * ((level >= 3) ? 0.25 : 0.5) * jit * 0.5));
         if (h > 0)
         {
             float hs = frac(52.9829189 * frac(dot(float2(probe) + float(level) * 17.0, float2(0.06711056, 0.00583715))));

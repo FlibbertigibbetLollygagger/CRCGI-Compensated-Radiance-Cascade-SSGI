@@ -38,12 +38,13 @@ def check():
             raise SystemExit('Generated output differs. Run python tools/build.py generate and review:\n' + '\n'.join(diff))
         print(len(have), 'generated files reproduced byte for byte', flush=True)
     run(sys.executable, 'tests/ReleaseChecks.py')
+    run(sys.executable, 'tests/MathChecks.py')
 
 
 def tests():
     with tempfile.TemporaryDirectory() as tmp:
         src = ['tests/CoreTests.cpp', 'addon/Core/ExprEval.cpp', 'addon/Core/ApiTranslation.cpp',
-               'addon/Manifest/ManifestLoader.cpp', 'addon/UIExclusion/ProfileStorage.cpp']
+               'addon/Manifest/ManifestLoader.cpp', 'addon/UIExclusion/ProfileStorage.cpp', 'addon/Core/DepthAnalysis.cpp']
         exe = Path(tmp) / ('coretests.exe' if os.name == 'nt' else 'coretests')
         if os.name == 'nt' and shutil.which('cl'):
             run('cl', '/nologo', '/std:c++20', '/EHsc', '/utf-8', '/DNOMINMAX', '/Fo' + tmp + os.sep, *src, '/Fe' + str(exe))
@@ -88,7 +89,7 @@ def addons(a):
         run('cmake', '-S', 'addon', '-B', directory, '-G', 'Visual Studio 17 2022', '-A', arch, *flags)
         run('cmake', '--build', directory, '--config', 'Release', '--parallel')
         for target in (['Pixel'] if a.pixel_only else ['Pixel', 'Compute']):
-            file = directory / 'Release' / ('CRCGI_v4_0_' + target + ('.addon64' if arch == 'x64' else '.addon32'))
+            file = directory / 'Release' / (('CRCGI_Addon' if target == 'Compute' else 'CRCGI_Pixel_Addon') + ('.addon64' if arch == 'x64' else '.addon32'))
             if not file.is_file() or file.stat().st_size == 0:
                 raise SystemExit('Missing output: ' + str(file))
             print(file)

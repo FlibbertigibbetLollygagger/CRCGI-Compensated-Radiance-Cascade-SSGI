@@ -25,16 +25,16 @@ float3 CanvasBounce(float4 radS, float2 us)
     float4 m = tex2Dlod(sMB, float4(us, 0, 0));
     if (m.a < 1.0e-3)
         return float3(0, 0, 0);
-    float3 g = m.rgb / m.a;
+    float3 g = PhysicalGI(m.rgb / m.a);
     return BounceGain(BounceAlbedo(radS, us, g) * g, g) * saturate(m.a);
 #else
     float4 fl = tex2Dlod(sFlow0, float4(us, 0, 0));
     float2 uvH = HistoryUV(us, fl.xy);
     if (any(uvH <= 0.0) || any(uvH >= 1.0))
         return float3(0, 0, 0);
-    float4 h = tex2Dlod(sTA, float4(uvH, 0, 0));
+    float4 h = tex2Dlod(sHist, float4(uvH, 0, 0));
     float w = saturate(1.0 - RelDepth(h.a, GeoDepth(us)) / 0.1) * exp(-max(fl.z - 0.01, 0.0) * MotionRejection);
-    float3 g = Clean(h.rgb);
+    float3 g = PhysicalGI(Clean(h.rgb));
     return BounceGain(BounceAlbedo(radS, us, g) * g, g) * w;
 #endif
 }
@@ -68,8 +68,8 @@ float2 CanvasOcclusionOf(float2 us, float z)
 // (the luminance pyramid, 32 x 32 pixel blocks at the default resolution) with last frame's where the motion says it came from, after
 // one gain for the whole frame (a flash, an exposure change or a fade leave the picture's structure alone). A cut: the grid's pattern
 // of brightness no longer matches last frame's (correlation below 0.6) and the points differ by 15 % on average, or they differ by
-// 35 % on average whatever the pattern (no motion explains either). The speed is the grid's mean motion, in percent of the screen
-// height per frame. Measured once per frame by the camera motion pass (CamState texel 4, 27 reads of small textures).
+// 35 % on average whatever the pattern (no motion explains either). Measured once per frame by the camera motion pass (CamState texel 4,
+// 27 reads of small textures). camFlow and speed are the grid's plain mean motion; CamSpeedExport improves on them where it can.
 bool CanvasCameraCut(out float speed, out float2 camFlow)
 {
     float3 a[9];
@@ -143,33 +143,6 @@ float2 CanvasPrevPos(float2 us, float2 camFlow, out float match)
     return prev.xy / (prev.z * th) * 0.5 + 0.5;
 }
 
-// Where a canvas texel was last frame in the world-space mode: the camera's measured motion (CamMotion's fit) at this screen
-// position and the distance the canvas remembers for it. The motion's depth part needs the depth of the very point being looked
-// up, so prev = us - motion(us, depth at prev) is solved by three fixed-point steps from the depth-free part (texels never seen
-// count as far away). False when the fit cannot be used this frame (too little texture on screen, a poor fit, a cut).
-bool CanvasWorldPrevPos(float2 us, out float2 prev)
-{
-    prev = us;
-    float4 m0 = CamStateAt(1), m1 = CamStateAt(2), m2 = CamStateAt(3);
-    if (m2.w < 0.5)
-        return false;
-    float asp = BUFFER_ASPECT_RATIO;
-    float x = us.x * 2.0 - 1.0, y = us.y * 2.0 - 1.0;
-    // In screen units -1..1 (see the model above PS_CamSamples): turn, roll and zoom; then the camera's movement, times 1 / depth.
-    float2 dR = float2(-m0.x - m0.y * asp * asp * x * x + m0.w * x * y + m1.x * y / asp + m2.x * x,
-                        m0.z - m0.y * asp * asp * x * y + m0.w * y * y - m1.x * x * asp + m2.x * y);
-    float2 dT = float2(-m1.y + m1.w * x, -m1.z + m1.w * y);
-    prev = us - 0.5 * dR;
-    [unroll]
-    for (int i = 0; i < 3; i++)
-    {
-        float zr = tex2Dlod(sCanvasZPrev, float4(ScreenToCanvas(prev), 0, 0)).x;      // remembered distance there
-        float iz = (zr > 0.0) ? min(0.01 * CanvasRayLen(prev) / zr, 20.0) : 0.0;       // the samples' inverse depth, 0.01 / depth
-        prev = us - 0.5 * (dR + dT * iz);
-    }
-    return true;
-}
-
 void PS_Canvas(float4 pos : SV_Position, float2 uv : TexCoord, out float4 canvas : SV_Target0, out float4 canvasZ : SV_Target1)
 {
     if (!CanvasOn() || !SceneHasDepth())
@@ -196,15 +169,13 @@ void PS_Canvas(float4 pos : SV_Position, float2 uv : TexCoord, out float4 canvas
 
     float match;
     float2 usPrev;
-    bool world = OffscreenCanvas == 3 && CanvasWorldPrevPos(us, usPrev);
-    if (!world)
-        usPrev = CanvasPrevPos(us, cam.zw, match);
+    usPrev = CanvasPrevPos(us, cam.zw, match);
     float2 ucPrev = ScreenToCanvas(usPrev);
     if (any(ucPrev < 0.0) || any(ucPrev >= 1.0))
         return;
     float4 h = tex2Dlod(sCanvasPrev, float4(ucPrev, 0, 0));
     float4 hz = tex2Dlod(sCanvasZPrev, float4(ucPrev, 0, 0));
-    float keep = world ? 1.0 : CanvasSpeedKeep(cam.y);
+    float keep = CanvasSpeedKeep(cam.y);
     if (OffscreenCanvas == 1)
         keep *= CanvasPersistence * lerp(1.0, match, 0.1);   // Fading memory (Permanent memory keeps the trust it was stored with)
     float w = h.a * keep;
@@ -212,6 +183,325 @@ void PS_Canvas(float4 pos : SV_Position, float2 uv : TexCoord, out float4 canvas
         return;
     canvas = float4(h.rgb, w);                       // the light stays as it was seen; only the trust fades
     canvasZ = float4(hz.xyz, w);                     // the distance, occlusion and enclosure stay; the trust fades with the canvas's
+}
+
+// ----------------------------------------------------------------------------
+// World-space canvas: where the camera is and where it looks, followed from frame to frame by the measured camera motion (turn,
+// tilt and roll as a rotation, the movement in the depth buffer's own units). Where nothing can be measured, the picture's mean motion
+// counts as a turn. Everything remembered stays where it is in the cube map, so turning away and back costs it nothing; only
+// the camera's movement away from the anchor needs a move, once it is large enough to show (a texel at the median distance).
+// ----------------------------------------------------------------------------
+// This frame's turn w (a rotation vector) and movement T (in units of 0.01 depth) of the camera: P_now = P_before + w x P_before - T,
+// fitted to the measured motion of the grid points (CamSamples) with the field of view as it is known, so a handful of points is
+// enough (the field of view's own fit, CamMotion, has nine unknowns and needs a picture full of texture):
+//   dx = (-wx vx vy + wy (1 + vx^2) - wz vy + (vx Tz - Tx) / z) / (t a)      (vx, vy: the view ray's slope at the point,
+//   dy = (-wx (1 + vy^2) + wy vx vy + wz vx + (vy Tz - Ty) / z) / t            t: tan of half the field of view, a: aspect)
+// Each point counts across the edge it sits on, and along it only as far as its patch can tell (CamPoint).
+// Four rounds: plain least squares, then with weights that fall off beyond 8, 3 and 1.5 pixels (moving objects, bad matches). The
+// movement is held back slightly: where the depth does not tell it from a turn, it counts as a turn.
+#define CAM_TURN_ROUNDS 4
+#define CAM_TURN_SUMS 28     // what one grid point adds to the fit: the matrix (21), the right-hand side (6) and its weight
+
+// One grid point's two equations in round 'it' of the fit, against the last round's answer p: ja across its edge, jb along it (the
+// seventh number is the measured motion). x of the result: the point's weight, y: the share of it that jb counts with.
+float2 CamTurnRows(float2 g, float p[6], int it, out float ja[7], out float jb[7])
+{
+    [unroll]
+    for (int i0 = 0; i0 < 7; i0++)
+    {
+        ja[i0] = 0.0;
+        jb[i0] = 0.0;
+    }
+    float2 th = TanHalf();
+    float4 s = tex2Dlod(sCamSamples, float4(g, 0, 0));
+    float2 dir;
+    float across;
+    g = CamPoint(g, s, dir, across);
+    if (s.z <= 0.0)
+        return float2(0, 0);
+    float z = GetLinearDepth(g);
+    float iz = (z >= SkyDepthThreshold) ? 0.0 : min(0.01 / max(z, 1.0e-4), 20.0);
+    float2 v = (g * 2.0 - 1.0) * th;                       // the view ray's slope there
+    // How each unknown moves the point, in screen units: turn about x, y, z, movement along x, y, z.
+    float3 rx = float3(-v.x * v.y, 1.0 + v.x * v.x, -v.y) / th.x;
+    float3 ry = float3(-1.0 - v.y * v.y, v.x * v.y, v.x) / th.y;
+    float3 mx = float3(-1.0, 0.0, v.x) * (iz / th.x);
+    float3 my = float3(0.0, -1.0, v.y) * (iz / th.y);
+    float jx[6] = { rx.x, rx.y, rx.z, mx.x, mx.y, mx.z };
+    float jy[6] = { ry.x, ry.y, ry.z, my.x, my.y, my.z };
+    // The two directions of the patch: across the edge, and along it with the share the patch knows it by.
+    float2 along = float2(-dir.y, dir.x);
+    float2 m = s.xy * float2(BUFFER_ASPECT_RATIO, 1.0);
+    float ma = dot(m, dir), mb = dot(m, along);
+    ja[6] = ma;
+    jb[6] = mb;
+    float ea = ma, eb = mb;
+    [unroll]
+    for (int i2 = 0; i2 < 6; i2++)
+    {
+        float2 j2 = float2(jx[i2] * BUFFER_ASPECT_RATIO, jy[i2]);
+        ja[i2] = dot(j2, dir);
+        jb[i2] = dot(j2, along);
+        ea -= ja[i2] * p[i2];
+        eb -= jb[i2] * p[i2];
+    }
+    float wt = s.z;
+    float scale = ((it == 1) ? 16.0 : (it == 2) ? 6.0 : 3.0) * ReShade::PixelSize.y;
+    if (it > 0)
+        wt /= 1.0 + (ea * ea + eb * eb * across) / (scale * scale);
+    return float2(wt, across);
+}
+
+// One grid point's part of the sums.
+void CamTurnPoint(float2 g, float p[6], int it, out float q[CAM_TURN_SUMS])
+{
+    float ja[7], jb[7];
+    float2 w = CamTurnRows(g, p, it, ja, jb);
+    q[27] = w.x;
+    [unroll]
+    for (int r = 0; r < 6; r++)
+    {
+        q[21 + r] = w.x * (ja[r] * ja[6] + w.y * jb[r] * jb[6]);
+        [unroll]
+        for (int c = 0; c <= r; c++)
+            q[r * (r + 1) / 2 + c] = w.x * (ja[r] * ja[c] + w.y * jb[r] * jb[c]);
+    }
+}
+
+// The answer from the sums of all points.
+void CamTurnSolve(inout float q[CAM_TURN_SUMS], out float p[6])
+{
+    [unroll]
+    for (int z = 0; z < 6; z++)
+        p[z] = 0.0;
+    // Cholesky, with the movement's hold.
+    [unroll]
+    for (int d = 0; d < 6; d++)
+        q[d * (d + 1) / 2 + d] = q[d * (d + 1) / 2 + d] * ((d < 3) ? 1.0001 : 1.001) + 1.0e-5;
+    [unroll]
+    for (int i = 0; i < 6; i++)
+    {
+        [unroll]
+        for (int j = 0; j <= i; j++)
+        {
+            float sum = q[i * (i + 1) / 2 + j];
+            [unroll]
+            for (int k1 = 0; k1 < j; k1++)
+                sum -= q[i * (i + 1) / 2 + k1] * q[j * (j + 1) / 2 + k1];
+            q[i * (i + 1) / 2 + j] = (i == j) ? sqrt(max(sum, 1.0e-12)) : sum / q[j * (j + 1) / 2 + j];
+        }
+    }
+    [unroll]
+    for (int i3 = 0; i3 < 6; i3++)
+    {
+        float sum = q[21 + i3];
+        [unroll]
+        for (int k2 = 0; k2 < i3; k2++)
+            sum -= q[i3 * (i3 + 1) / 2 + k2] * p[k2];
+        p[i3] = sum / q[i3 * (i3 + 1) / 2 + i3];
+    }
+    [unroll]
+    for (int i4 = 5; i4 >= 0; i4--)
+    {
+        float sum = p[i4];
+        [unroll]
+        for (int k3 = i4 + 1; k3 < 6; k3++)
+            sum -= q[k3 * (k3 + 1) / 2 + i4] * p[k3];
+        p[i4] = sum / q[i4 * (i4 + 1) / 2 + i4];
+    }
+}
+
+// The movement between two frames as the pose's texel 0 (where the camera looks) or 1 (where it is), from the fit's answer.
+float4 CamPoseMove(int texel, float p[6], float weight)
+{
+    float4 cam = CamStateAt(4);
+    float4 q = CamPosePrevAt(0);
+    if (cam.x > 0.5 || !(abs(dot(q, q) - 1.0) < 0.5))                  // a new shot, or nothing yet
+        return float4(0, 0, 0, 1);
+    float2 th = TanHalf();
+    float3 w = float3(p[0], p[1], p[2]);
+    float3 T = 0.01 * float3(p[3], p[4], p[5]);
+    if (weight < 0.2 || IsBad(w) || IsBad(T))
+    {
+        // Next to nothing to measure: the picture's mean motion as a turn.
+        w = float3(-2.0 * cam.w * ReShade::PixelSize.y * th.y, 2.0 * cam.z * ReShade::PixelSize.x * th.x, 0.0);
+        T = float3(0, 0, 0);
+    }
+    float a = length(w);
+    float4 turn = (a > 1.0e-7) ? float4(-w / a * sin(0.5 * a), cos(0.5 * a)) : float4(0, 0, 0, 1);
+    float4 now = QuatMul(q, turn);
+    now /= max(length(now), 1.0e-6);
+    if (texel == 0)
+        return now;
+    float4 o = CamPosePrevAt(1);
+    float3 at = ((o.w > 0.5) ? float3(0, 0, 0) : o.xyz) + QuatRotate(now, T);     // last frame's anchor move is done by now
+    float zMedian = tex2Dlod(sLum, float4(0.5, 0.5, 0, 0)).z;                     // last frame's
+    zMedian = min((zMedian > 0.0) ? zMedian : 0.05, 0.05);
+    return float4(at, length(at) > 1.5 / float(CUBE_FACE) * zMedian ? 1.0 : 0.0);
+}
+
+// The pose's texel 2: the trust kept this frame, how open the sky is above, how much of that is known.
+float4 CamPoseMemory()
+{
+    float4 q = CamPosePrevAt(0);
+    bool cut = CamStateAt(4).x > 0.5 || !(abs(dot(q, q) - 1.0) < 0.5);
+    if (cut)
+    {
+        // Nothing remembered yet: the sky's share of the upper half of the screen stands in for this frame.
+        float sky = 0.0;
+        [loop]
+        for (int j = 0; j < 64; j++)
+            sky += (GetLinearDepth(float2((float(j % 16) + 0.5) / 16.0, (float(j / 16) + 0.5) / 8.0)) >= SkyDepthThreshold) ? 1.0 / 64.0 : 0.0;
+        return float4(0.0, sky, 0.0, 1.0);
+    }
+    // How far the light of the picture changed since last frame, wherever it moved to (the coarse luminance of nine places,
+    // matched along the motion): what is remembered off screen belongs to the light before the change.
+    float sa = 0.0, sb = 0.0;
+    [unroll]
+    for (int i = 0; i < 9; i++)
+    {
+        float2 g = float2(0.2 + 0.3 * float(i % 3), 0.2 + 0.3 * float(i / 3));
+        float2 f = tex2Dlod(sFlow0, float4(g, 0, 0)).xy;
+        sa += LumToLight(tex2Dlod(sLuma, float4(g, 0, 3)).r);
+        sb += LumToLight(tex2Dlod(sLumaPrev, float4(g - f * ReShade::PixelSize, 0, 3)).r);
+    }
+    float change = abs(log((sa + 0.005) / (sb + 0.005)));
+    float keep = exp(-6.0 * CanvasLightClear * max(change - 0.03, 0.0));
+    // The upward half of what is known: open sky or a ceiling?
+    float open = 0.0, seen = 0.0;
+    [loop]
+    for (int k = 0; k < 96; k++)
+    {
+        float h = 0.15 + 0.85 * (float(k) + 0.5) / 96.0;
+        float phi = 2.3999632 * float(k);
+        float s = sqrt(max(1.0 - h * h, 0.0));
+        float r = tex2Dlod(sCubeZPrev, float4(CubeUV(QuatRotate(q, float3(s * cos(phi), -h, s * sin(phi)))), 0, 0)).r;
+        seen += (r > 0.0) ? 1.0 : 0.0;
+        open += (r >= CUBE_SKY * 0.5) ? 1.0 : 0.0;
+    }
+    return float4(keep, (seen > 0.0) ? open / seen : 1.0, seen / 96.0, 1.0);
+}
+
+// The compute build runs the fit as one 16 x 9 thread group instead (each thread one grid point).
+float4 PS_CamPose(float4 pos : SV_Position, float2 uv : TexCoord) : SV_Target
+{
+    if (!GIOn() || OffscreenCanvas != 3)
+        discard;
+    int texel = int(pos.x);
+    if (texel == 2)
+        return CamPoseMemory();
+    float p[6] = { 0.0, 0.0, 0.0, 0.0, 0.0, 0.0 };
+    float n = 0.0;
+    [loop]
+    for (int it = 0; it < CAM_TURN_ROUNDS; it++)
+    {
+        float sums[CAM_TURN_SUMS];
+        [unroll]
+        for (int i0 = 0; i0 < CAM_TURN_SUMS; i0++)
+            sums[i0] = 0.0;
+        [loop]
+        for (int k = 0; k < CAM_GRID_W * CAM_GRID_H; k++)
+        {
+            float one[CAM_TURN_SUMS];
+            CamTurnPoint((float2(float(k % CAM_GRID_W), float(k / CAM_GRID_W)) + 0.5) / float2(CAM_GRID_W, CAM_GRID_H), p, it, one);
+            [unroll]
+            for (int i1 = 0; i1 < CAM_TURN_SUMS; i1++)
+                sums[i1] += one[i1];
+        }
+        n = sums[27];
+        CamTurnSolve(sums, p);
+    }
+    return CamPoseMove(texel, p, n);
+}
+
+void PS_Cube(float4 pos : SV_Position, float2 uv : TexCoord, out float4 cube : SV_Target0, out float4 cubeZ : SV_Target1)
+{
+    if (!GIOn() || OffscreenCanvas != 3 || !SceneHasDepth())
+        discard;
+    cube = float4(0, 0, 0, 0);
+    cubeZ = float4(0, 0, 0, 0);
+    float3 d = CubeDirection(uv);
+    float4 q = CamPoseAt(0), at = CamPoseAt(1);
+    float2 th = TanHalf();
+    bool moved = at.w > 0.5;                                           // the anchor moves to the camera: 'at' is where it was seen from
+    float3 cam = moved ? float3(0, 0, 0) : at.xyz;                     // the camera from the (new) anchor
+    float keep = CamPoseAt(2).x;
+
+    // What was remembered in this direction.
+    float4 oldZ = tex2Dlod(sCubeZPrev, float4(uv, 0, 0));
+    float2 oldUV = uv;
+    float r = oldZ.r;
+    if (moved && keep > 0.0)
+    {
+        // The point seen from the new anchor along d, at distance r, was along d r + at from the old one: a few fixed-point steps.
+        [unroll]
+        for (int i = 0; i < 3; i++)
+        {
+            float3 v = d * ((r > 0.0) ? r : CUBE_SKY) + at.xyz;
+            oldUV = CubeUV(v);
+            oldZ = tex2Dlod(sCubeZPrev, float4(oldUV, 0, 0));
+            if (oldZ.r > 0.0)
+                r = (oldZ.r >= CUBE_SKY * 0.5) ? CUBE_SKY : length(normalize(v) * oldZ.r - at.xyz);
+        }
+        oldZ.r = (oldZ.r > 0.0) ? r : 0.0;
+    }
+
+    // What the screen shows there now: the pixel whose surface lies along d from the anchor.
+    float guess = (r > 0.0) ? min(r, 1.0) : 1.0;
+    bool shown = false;
+    float2 us = float2(0, 0);
+    float z = 0.0;
+    [unroll]
+    for (int k = 0; k < 2; k++)
+    {
+        float3 P = QuatUnrotate(q, d * guess - cam);
+        shown = P.z > 1.0e-6;
+        us = P.xy / (max(P.z, 1.0e-6) * th) * 0.5 + 0.5;
+        shown = shown && all(us >= 0.0) && all(us < 1.0);
+        z = shown ? GeoDepth(us) : 0.0;
+        if (shown && k == 0 && z < SkyDepthThreshold)
+            guess = length(QuatRotate(q, ViewPosT(us, z, th)) + cam);
+    }
+    if (shown)
+    {
+        if (z >= SkyDepthThreshold)
+        {
+            cube = float4(0, 0, 0, 1);
+            cubeZ = float4(CUBE_SKY, 0, 0, 0);
+            return;
+        }
+        float4 radS = tex2Dlod(sRad, float4(us, 0, 1));
+        cube = float4(radS.rgb + CanvasBounce(radS, us), 1.0);
+        float3 n = QuatRotate(q, OctDecode(tex2Dlod(sGeoN, float4(us, 0, 0)).xy));
+        cubeZ = float4(length(QuatRotate(q, ViewPosT(us, z, th)) + cam), OctEncode(n), PackOcclusion(CanvasOcclusionOf(us, z)));
+        return;
+    }
+    if (oldZ.r <= 0.0 || keep <= 0.0)
+        return;
+    float4 old = tex2Dlod(sCubePrev, float4(oldUV, 0, 0));
+    old.a *= keep;
+    if (IsBad(old.rgb) || old.a < 0.03)
+    {
+        // The light is forgotten, the shape of the place is not: it still blocks, dark.
+        cubeZ = oldZ;
+        return;
+    }
+    cube = old;
+    cubeZ = oldZ;
+}
+
+void PS_KeepCube(float4 pos : SV_Position, float2 uv : TexCoord, out float4 cube : SV_Target0, out float4 cubeZ : SV_Target1)
+{
+    if (!GIOn() || OffscreenCanvas != 3 || !SceneHasDepth())
+        discard;
+    cube = tex2Dlod(sCube, float4(uv, 0, 0));
+    cubeZ = tex2Dlod(sCubeZ, float4(uv, 0, 0));
+}
+float4 PS_KeepPose(float4 pos : SV_Position, float2 uv : TexCoord) : SV_Target
+{
+    if (!GIOn() || OffscreenCanvas != 3)
+        discard;
+    return tex2Dlod(sCamPose, float4(uv, 0, 0));
 }
 
 void PS_CopyCanvas(float4 pos : SV_Position, float2 uv : TexCoord, out float4 canvas : SV_Target0, out float4 canvasZ : SV_Target1)

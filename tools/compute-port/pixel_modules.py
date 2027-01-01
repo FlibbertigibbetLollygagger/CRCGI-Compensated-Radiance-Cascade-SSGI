@@ -26,10 +26,6 @@ def emit_pixel(directory, entry, source):
     upsample, rest = split_at(rest, '// One mask per slice.')
     ao, final = split_at(rest, '// The filtered contact transmittance')
 
-    # The 9x9 camera fit runs on six pixels. Keep these nested loops compact
-    # instead of forcing the FX back end to expand every matrix operation.
-    search, solve = split_at(motion, 'void CamSolve(')
-    motion = search + solve.replace('[unroll]', '[loop]')
     modules = [
         ('Setup', common),
         ('SkyMotion', sky + cut + motion),
@@ -42,10 +38,10 @@ def emit_pixel(directory, entry, source):
     root.mkdir(exist_ok=True)
     names = []
     for index, (name, body) in enumerate(modules, 1):
-        file = 'CRCGI_v4_0_%02d_%s.fxh' % (index, name)
+        file = 'CRCGI_Pixel_%02d_%s.fxh' % (index, name)
         names.append(file)
         with (root / file).open('w', encoding='utf-8', newline='\n') as out:
             out.write(body.strip() + '\n')
     with (root / entry).open('w', encoding='utf-8', newline='\n') as out:
-        out.write('// CRCGI v4.0 pixel effect. Keep all six modules beside this file.\n')
+        out.write('// CRCGI v5.0 pixel effect. Keep all six modules beside this file.\n')
         out.writelines('#include "%s"\n' % name for name in names)

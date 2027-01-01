@@ -13,7 +13,7 @@ uniform float DepthSeparationLimit <
                  "effectively off.\n"
                  "Long draw distances (a road running to the horizon) need a high value. See also Far Cascade Separation Relax and "
                  "Foreground-to-Background Block.";
-> = 3.0;
+> = 0.35;
 
 uniform float DepthSeparationSoftness <
     ui_category = "Depth Separation"; ui_category_closed = true;
@@ -21,7 +21,7 @@ uniform float DepthSeparationSoftness <
     ui_label = "Depth Separation Softness";
     ui_tooltip = "How gradually the bounce fades out before the Depth Separation Limit. 1 = it starts fading at 0. A small value = full "
                  "strength, then a sharp drop near the limit.";
-> = 0.725;
+> = 1.0;
 
 uniform float ForegroundBleedBlock <
     ui_category = "Depth Separation"; ui_category_closed = true;
@@ -30,7 +30,7 @@ uniform float ForegroundBleedBlock <
     ui_tooltip = "Extra strictness when the light comes from something closer to the camera than the surface receiving it. 0 = the same "
                  "limit both ways, 1 = the limit shrinks to 40% for foreground emitters. Stops foreground objects from painting the "
                  "background.";
-> = 0.885;
+> = 1.0;
 
 uniform float DepthSeparationFarRelax <
     ui_category = "Depth Separation"; ui_category_closed = true;
@@ -40,7 +40,7 @@ uniform float DepthSeparationFarRelax <
                  "track), so the Depth Separation Limit rejects far hits much more often than near ones and the far cascades lose "
                  "energy. This raises the limit for the far cascades: it is multiplied by 1 plus this times the cascade number. 0 = the "
                  "same limit in every cascade.";
-> = 0.6;
+> = 0.16;
 
 uniform float DepthTolScaling <
     ui_category = "Depth Separation"; ui_category_closed = true;
@@ -52,7 +52,7 @@ uniform float DepthTolScaling <
                  "the car looks flat.\n"
                  "1 = every one of them is scaled by the depth of the surface being tested (relative to Tolerance Reference Depth), so "
                  "they hold at any distance. 0 = absolute units.";
-> = 0.05;
+> = 0.0;
 
 uniform float DepthTolReference <
     ui_category = "Depth Separation"; ui_category_closed = true;
@@ -62,7 +62,7 @@ uniform float DepthTolReference <
                  "is above 0. Nearer surfaces get proportionally smaller tolerances, farther ones larger. Set it to the depth where your "
                  "slider values already look right (the typical depth around the car or the camera). Does nothing while Relative Depth "
                  "Tolerances is 0.";
-> = 0.035;
+> = 0.001;
 
 // ============================================================================
 // SECTION: Hit Detection
@@ -86,7 +86,7 @@ uniform float SilhouetteDepthGap <
     ui_tooltip = "How far behind the object (relative to its depth, and to its own surface "
                  "plane) a pixel must be to count as the object's edge. Lower finds subtler edges but starts mistaking steep slopes and "
                  "depth noise for edges. Higher only finds clear edges.";
-> = 0.075;
+> = 0.015;
 
 uniform float ThinObjectScale <
     ui_category = "Hit Detection"; ui_category_closed = true;
@@ -107,7 +107,7 @@ uniform float ObjectThickness <
                  "total.\n"
                  "Raise it if rays pass through thin objects and miss them. Too high and rays hit surfaces from far behind them (dark "
                  "halos). If it is equal to or above Max Hit Thickness, Max Hit Thickness decides and this changes nothing.";
-> = 0.01;
+> = 0.015;
 
 uniform float HitFrontTolerance <
     ui_category = "Hit Detection"; ui_category_closed = true;
@@ -116,7 +116,7 @@ uniform float HitFrontTolerance <
     ui_tooltip = "How far IN FRONT of a surface, as a fraction of its hit band, a ray may stop and still count as a hit. 0 = the ray "
                  "must be inside the band. Raise it if rays miss grazing surfaces (floors seen at a low angle) because they stop just "
                  "short.";
-> = 0.1;
+> = 0.35;
 
 uniform float HitThicknessCap <
     ui_category = "Hit Detection"; ui_category_closed = true;
@@ -128,7 +128,7 @@ uniform float HitThicknessCap <
                  "grass next to the camera from far behind, which darkens everything around the player and makes the far cascades "
                  "splotchy. Lower = stricter. 1 = effectively off.\n"
                  "If Object Thickness Cap plus the ray step is already below this, this changes nothing.";
-> = 0.15;
+> = 0.5;
 
 uniform float FacingCheckIntensity <
     ui_category = "Hit Detection"; ui_category_closed = true;
@@ -143,17 +143,16 @@ uniform float FacingCheckSlope <
     ui_category = "Hit Detection"; ui_category_closed = true;
     ui_type = "slider"; ui_min = 0.25; ui_max = 8.0;
     ui_label = "Facing Check Steepness";
-    ui_tooltip = "How sharply a hit switches between front-facing and back-facing. The facing weight is the dot product of the hit "
-                 "normal and the ray, times this, plus Facing Check Bias, limited to 0-1. Higher = a sharper switch.";
-> = 0.87;
+    ui_tooltip = "How sharp the front/back test on a hit surface is. Physically a matte surface seen at any front angle gives its full light; "
+                 "the narrow ramp around edge-on only absorbs noise in the rebuilt normals. Higher = sharper.";
+> = 1.0;
 
 uniform float FacingCheckBias <
     ui_category = "Hit Detection"; ui_category_closed = true;
     ui_type = "slider"; ui_min = -1.0; ui_max = 1.0;
     ui_label = "Facing Check Bias";
-    ui_tooltip = "How much light a surface seen exactly edge-on still gives (the added term of the facing weight, see Facing Check "
-                 "Steepness). Raise it so grazing hits still bounce, lower it to cut them.";
-> = 0.225;
+    ui_tooltip = "Weight of a surface seen exactly edge-on by the ray. 0.5 = halfway through the front/back step.";
+> = 0.65;
 
 uniform int RayDepthModel <
     ui_category = "Hit Detection"; ui_category_closed = true;
@@ -175,7 +174,7 @@ uniform float PerspectiveLift <
     ui_label = "Perspective Ray Lift (texels)";
     ui_tooltip = "Only used with Perspective-correct. How far rays start off the surface along its normal, in texels. Higher avoids rays "
                  "hitting their own surface on curved or noisy geometry (self-shadow speckle). Too high loses contact bounce.";
-> = 0.4;
+> = 0.44;
 
 uniform float RayDepthSlope <
     ui_category = "Hit Detection"; ui_category_closed = true;
@@ -185,7 +184,7 @@ uniform float RayDepthSlope <
                  "depth it started at: the view-plane height of the screen, 2 x tan(vertical FOV / 2). 1.15 matches 60 degrees, 1.68 "
                  "matches 80, 2.86 matches 110. In a game whose field of view changes, pick a value near the middle of its range: the "
                  "curve keeps its perspective shape, only its rate is off by the ratio. Higher = rays leave the surface plane sooner.";
-> = 1.15;
+> = 1.0;
 
 uniform float RayDepthDriftLimit <
     ui_category = "Hit Detection"; ui_category_closed = true;
@@ -194,5 +193,5 @@ uniform float RayDepthDriftLimit <
     ui_tooltip = "Caps how far a ray's expected depth may drift from the surface it started on, however far it travels, so long rays "
                  "cannot leave the depth range of everything on screen. Used by both ray depth models. Games spread depth differently, "
                  "so very long draw distances may need a different value (or Relative Depth Tolerances).";
-> = 0.3;
+> = 1.0;
 

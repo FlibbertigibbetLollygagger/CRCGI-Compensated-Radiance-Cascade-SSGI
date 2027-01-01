@@ -13,6 +13,12 @@ float4 FetchHistCell(int level, int2 texel)
     if (level == 2) return tex2Dlod(sHC2, uv4);
     if (level == 3) return tex2Dlod(sHC3, uv4);
     if (level == 4) return tex2Dlod(sHC4, uv4);
+#if CRCGI_CASCADES >= 7
+    if (level == 6) return tex2Dlod(sHC6, uv4);
+#endif
+#if CRCGI_CASCADES >= 8
+    if (level == 7) return tex2Dlod(sHC7, uv4);
+#endif
     return tex2Dlod(sHC5, uv4);
 }
 
@@ -28,17 +34,17 @@ float CascadeHistory(int level, ProbeInfo p, out float4 h)
     int N = CascadeTile(level);
     int2 maxProbe = int2(RC_TEX_W / N - 1, RC_TEX_H / N - 1);
     int2 i0 = int2(r.xy);
-    h = FetchHistCell(level, clamp(i0, int2(0, 0), maxProbe) * N + p.cell) * w.x
-      + FetchHistCell(level, clamp(i0 + int2(1, 0), int2(0, 0), maxProbe) * N + p.cell) * w.y
-      + FetchHistCell(level, clamp(i0 + int2(0, 1), int2(0, 0), maxProbe) * N + p.cell) * w.z
-      + FetchHistCell(level, clamp(i0 + int2(1, 1), int2(0, 0), maxProbe) * N + p.cell) * w.w;
+    h = float4(rc_float4(FetchHistCell(level, clamp(i0, int2(0, 0), maxProbe) * N + p.cell)) * rc_float(w.x)
+             + rc_float4(FetchHistCell(level, clamp(i0 + int2(1, 0), int2(0, 0), maxProbe) * N + p.cell)) * rc_float(w.y)
+             + rc_float4(FetchHistCell(level, clamp(i0 + int2(0, 1), int2(0, 0), maxProbe) * N + p.cell)) * rc_float(w.z)
+             + rc_float4(FetchHistCell(level, clamp(i0 + int2(1, 1), int2(0, 0), maxProbe) * N + p.cell)) * rc_float(w.w));
     if (IsBad(h.rgb))
         return 0.0;
     return r.z;
 }
 
 // Per-cascade temporal accumulation of the accumulated cascades (Far Cascades: Accumulate From). The farther the cascade, the
-// more frames: Frames Accumulated x Growth ^ (steps past the start + 1), at most 64. New light (a rise much larger than the noise)
+// more frames (CascadeFrames). New light (a rise much larger than the noise)
 // is let through faster so a lamp switched on does not take a second to reach the far range.
 float4 CascadeTemporal(int level, ProbeInfo p, float4 cur)
 {
@@ -48,10 +54,21 @@ float4 CascadeTemporal(int level, ProbeInfo p, float4 cur)
     float trust = CascadeHistory(level, p, h);
     if (trust <= 0.0)
         return cur;
-    float frames = min(TemporalFrames * pow(max(FarAccumGrowth, 1.0), float(level - FarStartLevel() + 1)), 64.0);
+    float frames = CascadeFrames(level);
+    float lightGuard = TemporalLightGuard * PerCascade(CascadeGuardNear, CascadeGuardFar, level);
     float lc = dot(cur.rgb, LUMA), lp = dot(h.rgb, LUMA);
-    float rise = max(lc - lp, 0.0) / (abs(lc) + abs(lp) + 0.02);
-    float guard = saturate(1.0 - rise / max(TemporalLightGuard * 4.0, 1.0e-3));
+    float lsum = abs(lc) + abs(lp) + 0.002;
+    float rise = max(lc - lp, 0.0) / lsum;
+    float guard = saturate(1.0 - rise / max(lightGuard * 4.0, 1.0e-3));
+    // Light that moved away: a different colour at the same brightness (an NPC's clothes dragged over the ground) or light gone. A
+    // cell is the mean of 1 to 4 rays, so each step counts only beyond a margin of a quarter of the brightness. A drop is measured
+    // against the history's own brightness and is not excused by escaped rays, so stale bright light leaves a dark surface at once.
+    float2 chC = float2(0.5 * (cur.r - cur.b), 0.25 * (2.0 * cur.g - cur.r - cur.b));
+    float2 chH = float2(0.5 * (h.r - h.b), 0.25 * (2.0 * h.g - h.r - h.b));
+    float chroma = max(abs(chC.x - chH.x) + abs(chC.y - chH.y) - 0.25 * lsum, 0.0) / lsum;
+    float drop = max(lp - lc - 0.25 * lsum, 0.0) / max(lp, 1.0e-4);
+    float tol = max(lightGuard * 2.0, 1.0e-3);
+    guard *= saturate(1.0 - chroma / tol) * saturate(1.0 - drop / (0.5 * tol));
     float w = min(1.0 - 1.0 / max(frames, 1.0), 1.0 - 1.0 / 64.0) * trust * guard;
     return lerp(cur, h, w);
 }
@@ -88,7 +105,7 @@ float4 NAME(float4 pos : SV_Position, float2 uv : TexCoord) : SV_Target \
         float4 parent = float4(0, 0, 0, 1); \
         if (CascadeDebugLevel == 0) \
             parent = MERGE(LEVEL, p); \
-        result += CarryParent(LEVEL, parent) * r.a; \
+        result = MergeInterval(LEVEL, r, parent); \
     } \
     return CascadeTemporal(LEVEL, p, result); \
 }
@@ -108,8 +125,18 @@ float4 NAME(float4 pos : SV_Position, float2 uv : TexCoord) : SV_Target \
     return CascadeTemporal(LEVEL, p, TraceCell(LEVEL, p)); \
 }
 
-#if CRCGI_CASCADES >= 6
+#if CRCGI_CASCADES >= 8
+CRCGI_DEFINE_TOP_CASCADE(PS_Cascade7, 7)
+CRCGI_DEFINE_CASCADE(PS_Cascade6, 6, MergeParent_6)
+#elif CRCGI_CASCADES == 7
+CRCGI_DEFINE_TOP_CASCADE(PS_Cascade6, 6)
+#endif
+#if CRCGI_CASCADES >= 7
+CRCGI_DEFINE_CASCADE(PS_Cascade5, 5, MergeParent_5)
+#elif CRCGI_CASCADES == 6
 CRCGI_DEFINE_TOP_CASCADE(PS_Cascade5, 5)
+#endif
+#if CRCGI_CASCADES >= 6
 CRCGI_DEFINE_CASCADE(PS_Cascade4, 4, MergeParent_4)
 CRCGI_DEFINE_CASCADE(PS_Cascade3, 3, MergeParent_3)
 #elif CRCGI_CASCADES == 5
@@ -137,7 +164,7 @@ float4 PS_Cascade0(float4 pos : SV_Position, float2 uv : TexCoord) : SV_Target
         float4 parent = float4(0, 0, 0, 1);
         if (CascadeDebugLevel == 0)
             parent = MergeParent_0(0, p);
-        result += CarryParent(0, parent) * r.a;
+        result = MergeInterval(0, r, parent);
     }
     return result;
 }
